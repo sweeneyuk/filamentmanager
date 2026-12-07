@@ -543,21 +543,24 @@ function drawKey(context, action, settings, state) {
     text((tray && tray.tray_type) || "Unknown", 72, 131, 18, tray ? T.text : T.muted);
   }
   else if (action === "com.sweeneyuk.filamentmanager.eta") {
-    label("Time left");
+    // Time left on top, finish time underneath, so neither has to be waited for.
     const idle = state.status === "IDLE" || state.status === "FINISH" || state.status === "FAILED";
-    const minutesLeft = state.remainingTime || 0;
-    ring(72, 83, 46, 8, idle ? 0 : progress / 100, filament);
-    if (idle) {
-      text("–", 72, 83, 32, T.muted, { weight: 700 });
-    } else {
+    let left = "–";
+    let doneAt = "–";
+    if (!idle) {
+      const minutesLeft = state.remainingTime || 0;
       const hours = Math.floor(minutesLeft / 60);
       const mins = minutesLeft % 60;
-      text(hours > 0 ? `${hours}h ${mins}m` : `${mins}m`, 72, 84, 27, T.text, { weight: 700, maxWidth: 70 });
+      left = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
       const d = new Date();
       d.setMinutes(d.getMinutes() + minutesLeft);
-      const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      text(timeStr, 72, 137, 14, T.muted);
+      doneAt = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
     }
+    text("Time left", 72, 17, 17, T.muted);
+    text(left, 72, 47, 36, idle ? T.muted : T.text, { weight: 700 });
+    bar(18, 69, 108, 8, idle ? 0 : progress / 100, filament);
+    text("Done at", 72, 97, 17, T.muted);
+    text(doneAt, 72, 124, 36, idle ? T.muted : T.accentText, { weight: 700 });
   }
   else if (action === "com.sweeneyuk.filamentmanager.progress") {
     // One bar spread over five keys (720px); each key shows its own slice.
