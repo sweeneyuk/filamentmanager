@@ -316,128 +316,283 @@ function sendTitleToContext(context, title) {
   }
 }
 
-function drawScaledText(ctx, text, y, maxFontSize, color, maxWidth = 130, isBold = true, customX = 72) {
-  let fontSize = maxFontSize;
-  ctx.fillStyle = color;
-  ctx.font = `${isBold ? 'bold ' : ''}${fontSize}px Inter, sans-serif`;
-  while (ctx.measureText(text).width > maxWidth && fontSize > 10) {
-    fontSize -= 2;
-    ctx.font = `${isBold ? 'bold ' : ''}${fontSize}px Inter, sans-serif`;
+// Orbit design tokens, mirrored from client/src/ui/tokens.css.
+const T = {
+  surface: "#1b2638",
+  raised: "#223048",
+  selected: "#233248",
+  track: "#2b3a54",
+  line: "#3a4d6e",
+  text: "#eef2f8",
+  muted: "#a9b6ca",
+  accent: "#35d98b",
+  accentSoft: "#17392f",
+  accentText: "#6ff0b3",
+  accentSurface: "#223a45",
+  warning: "#ffb454",
+  warningSoft: "#3a3020",
+  danger: "#ff7b7f",
+  dangerSoft: "#3c2330",
+  info: "#6cb6ff",
+  infoSoft: "#1e3150",
+  outline: "rgba(255,255,255,0.28)"
+};
+
+const TONES = {
+  accent: { bg: T.accentSoft, fg: T.accentText },
+  warning: { bg: T.warningSoft, fg: T.warning },
+  danger: { bg: T.dangerSoft, fg: T.danger },
+  info: { bg: T.infoSoft, fg: T.info },
+  neutral: { bg: T.selected, fg: T.muted }
+};
+
+// Same labels and tones as the web app's print phases.
+const PHASES = {
+  PREPARE: { label: "Preparing", tone: "info" },
+  RUNNING: { label: "Printing", tone: "accent" },
+  PAUSE: { label: "Paused", tone: "warning" },
+  FINISH: { label: "Finished", tone: "accent" },
+  FAILED: { label: "Failed", tone: "danger" },
+  IDLE: { label: "Idle", tone: "neutral" }
+};
+
+const FONT = "Figtree, system-ui, sans-serif";
+
+figtreeReady.then(() => updateAllKeys());
+
+function setFont(size, weight) {
+  ctx.font = `${weight} ${size}px ${FONT}`;
+}
+
+// Draws centred text, shrinking it and then cutting it short so it fits.
+function text(value, x, y, size, color, { weight = 600, maxWidth = 132, minSize = 12 } = {}) {
+  let str = String(value);
+  let s = size;
+  setFont(s, weight);
+  while (ctx.measureText(str).width > maxWidth && s > minSize) {
+    s -= 1;
+    setFont(s, weight);
   }
-  ctx.fillText(text, customX, y);
+  if (ctx.measureText(str).width > maxWidth) {
+    while (str.length > 1 && ctx.measureText(str + "…").width > maxWidth) str = str.slice(0, -1);
+    str += "…";
+  }
+  ctx.fillStyle = color;
+  ctx.fillText(str, x, y);
+}
+
+function label(value) {
+  text(value, 72, 22, 20, T.muted);
+}
+
+function roundBox(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+}
+
+function pill(value, y, tone, { size = 19, dot = false } = {}) {
+  const colors = TONES[tone] || TONES.neutral;
+  const dotSpace = dot ? 16 : 0;
+  setFont(size, 700);
+  const width = Math.min(134, ctx.measureText(String(value)).width + dotSpace + 24);
+  const height = size + 16;
+  const left = 72 - width / 2;
+  roundBox(left, y - height / 2, width, height, height / 2, colors.bg);
+  if (dot) {
+    ctx.fillStyle = colors.fg;
+    ctx.beginPath();
+    ctx.arc(left + 15, y, 4.5, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  text(value, 72 + dotSpace / 2, y + 1, size, colors.fg, { weight: 700, maxWidth: width - dotSpace - 16, minSize: 11 });
+}
+
+// Ring gauge, always outlined so black and white filament stay visible.
+function ring(cx, cy, radius, width, fraction, color) {
+  const f = Math.max(0, Math.min(1, Number(fraction) || 0));
+  const start = -Math.PI / 2;
+  const mid = radius - width / 2;
+  ctx.lineWidth = width;
+  ctx.strokeStyle = T.track;
+  ctx.beginPath();
+  ctx.arc(cx, cy, mid, 0, 2 * Math.PI);
+  ctx.stroke();
+  if (f > 0) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, mid, start, start + f * 2 * Math.PI);
+    ctx.stroke();
+  }
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = T.outline;
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+  ctx.stroke();
+}
+
+function bar(x, y, w, h, fraction, color) {
+  const f = Math.max(0, Math.min(1, Number(fraction) || 0));
+  roundBox(x, y, w, h, h / 2, T.track);
+  if (f > 0) roundBox(x, y, Math.max(h, w * f), h, h / 2, color);
+}
+
+function getCurrentTray(state) {
+  const ams = getActiveAms();
+  if (!Array.isArray(ams) || !state.currentTrayId) return null;
+  const [unitId, trayIdx] = state.currentTrayId.split('-');
+  const unit = ams.find(a => a.id === unitId);
+  return (unit && unit.tray && unit.tray.find(t => t.id === trayIdx)) || null;
+}
+
+function trayHex(tray) {
+  const hex = tray && typeof tray.tray_color === "string" ? tray.tray_color.substring(0, 6) : "";
+  return /^[0-9a-f]{6}$/i.test(hex) ? "#" + hex : null;
+}
+
+// Splits a print name over at most `maxLines` lines, breaking on spaces, _ and -.
+function wrapLines(value, maxWidth, maxLines) {
+  const parts = String(value).match(/[^\s_-]+[\s_-]*|[\s_-]+/g) || [""];
+  const lines = [];
+  let line = "";
+  for (let part of parts) {
+    if (ctx.measureText((line + part).trimEnd()).width <= maxWidth) {
+      line += part;
+      continue;
+    }
+    if (line) lines.push(line.trimEnd());
+    line = part;
+    while (ctx.measureText(line.trimEnd()).width > maxWidth) {
+      let cut = line.length - 1;
+      while (cut > 1 && ctx.measureText(line.slice(0, cut)).width > maxWidth) cut--;
+      lines.push(line.slice(0, cut));
+      line = line.slice(cut);
+    }
+  }
+  if (line.trim()) lines.push(line.trimEnd());
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    let last = lines[maxLines - 1];
+    while (last.length > 1 && ctx.measureText(last + "…").width > maxWidth) last = last.slice(0, -1);
+    lines[maxLines - 1] = last + "…";
+  }
+  return lines;
+}
+
+function drawTemperature(title, temp, target) {
+  label(title);
+  text(`${temp}°`, 72, 70, 48, T.text, { weight: 700 });
+  if (target > 0) {
+    pill(`Target ${target}°`, 117, "accent", { size: 17 });
+  } else if (target !== null) {
+    pill("Off", 117, "neutral", { size: 17 });
+  }
 }
 
 function drawKey(context, action, settings, state) {
   ctx.clearRect(0, 0, 144, 144);
-  ctx.fillStyle = "#222226"; // card-bg
+  ctx.fillStyle = T.surface;
   ctx.fillRect(0, 0, 144, 144);
-  
+
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
+  const progress = Math.max(0, Math.min(100, state.progress || 0));
+  const filament = trayHex(getCurrentTray(state)) || T.accent;
+
   if (action === "com.sweeneyuk.filamentmanager.state") {
-    drawScaledText(ctx, "Status", 35, 32, "#00c853");
-    let statusText = state.status || "UNKNOWN";
-    if (statusText === "RUNNING" && state.stage) {
-      statusText = state.stage;
+    label("Status");
+    const phase = PHASES[state.status] || { label: state.status || "Unknown", tone: "neutral" };
+    const stage = state.stage && !["Printing", "Idle"].includes(state.stage) ? state.stage : null;
+    pill(phase.label, stage ? 68 : 82, phase.tone, { size: 23, dot: true });
+    if (stage) {
+      setFont(17, 600);
+      ctx.fillStyle = T.warning;
+      wrapLines(stage, 130, 2).forEach((line, i) => ctx.fillText(line, 72, 108 + i * 21));
     }
-    drawScaledText(ctx, statusText, 95, 26, "#ececec");
-  } 
+  }
   else if (action === "com.sweeneyuk.filamentmanager.name") {
-    drawScaledText(ctx, "Print", 35, 32, "#00c853");
-    let name = state.name || "None";
-    drawScaledText(ctx, name, 95, 24, "#ececec", 130, false);
+    label("Print");
+    setFont(22, 700);
+    const lines = wrapLines(state.name || "None", 130, 3);
+    ctx.fillStyle = T.text;
+    const top = 85 - (lines.length - 1) * 13;
+    lines.forEach((line, i) => ctx.fillText(line, 72, top + i * 26));
   }
   else if (action === "com.sweeneyuk.filamentmanager.layer") {
-    drawScaledText(ctx, "Layer", 35, 32, "#00c853");
-    drawScaledText(ctx, `${state.layerNum || 0} / ${state.totalLayerNum || 0}`, 95, 32, "#ececec");
+    label("Layer");
+    const layer = state.layerNum || 0;
+    const total = state.totalLayerNum || 0;
+    ring(72, 90, 50, 9, total > 0 ? layer / total : 0, filament);
+    text(layer, 72, total > 0 ? 83 : 91, 32, T.text, { weight: 700, maxWidth: 72 });
+    if (total > 0) text(`of ${total}`, 72, 110, 15, T.muted, { maxWidth: 70 });
   }
   else if (action === "com.sweeneyuk.filamentmanager.spool") {
-    drawScaledText(ctx, "Spool", 30, 32, "#00c853");
-    
-    // Attempt to find the color and name
-    let hexColor = "#ffffff";
-    let spoolName = "Unknown";
-    const ams = getActiveAms();
-    if (ams && state.currentTrayId) {
-      const [unitId, trayIdx] = state.currentTrayId.split('-');
-      const unit = ams.find(a => a.id === unitId);
-      if (unit && unit.tray) {
-        const tray = unit.tray.find(t => t.id === trayIdx);
-        if (tray && tray.tray_color) {
-          hexColor = "#" + tray.tray_color.substring(0, 6);
-        }
-        if (tray && tray.tray_type) {
-          spoolName = tray.tray_type;
-        }
-      }
-    }
-    
-    ctx.fillStyle = hexColor;
-    ctx.beginPath();
-    ctx.arc(72, 75, 20, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "rgba(255,255,255,0.2)";
-    ctx.stroke();
-
-    drawScaledText(ctx, spoolName, 120, 16, "#ececec", 135, false);
+    label("Spool");
+    const tray = getCurrentTray(state);
+    const hex = trayHex(tray);
+    ring(72, 78, 40, 17, hex ? 1 : 0, hex || T.track);
+    text((tray && tray.tray_type) || "Unknown", 72, 131, 18, tray ? T.text : T.muted);
   }
   else if (action === "com.sweeneyuk.filamentmanager.eta") {
-    drawScaledText(ctx, "ETA", 30, 32, "#00c853");
-    
-    let minutesLeft = state.remainingTime || 0;
-    if (state.status === "IDLE" || state.status === "FINISH" || state.status === "FAILED") {
-      drawScaledText(ctx, "--", 75, 32, "#ececec");
+    label("Time left");
+    const idle = state.status === "IDLE" || state.status === "FINISH" || state.status === "FAILED";
+    const minutesLeft = state.remainingTime || 0;
+    ring(72, 83, 46, 8, idle ? 0 : progress / 100, filament);
+    if (idle) {
+      text("–", 72, 83, 32, T.muted, { weight: 700 });
     } else {
-      let hours = Math.floor(minutesLeft / 60);
-      let mins = minutesLeft % 60;
-      let text = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-      drawScaledText(ctx, text, 75, 32, "#ececec");
-      
-      let d = new Date();
+      const hours = Math.floor(minutesLeft / 60);
+      const mins = minutesLeft % 60;
+      text(hours > 0 ? `${hours}h ${mins}m` : `${mins}m`, 72, 84, 27, T.text, { weight: 700, maxWidth: 70 });
+      const d = new Date();
       d.setMinutes(d.getMinutes() + minutesLeft);
-      let timeStr = d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-      drawScaledText(ctx, timeStr, 115, 20, "#999999", 130, false);
+      const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      text(timeStr, 72, 137, 14, T.muted);
     }
   }
   else if (action === "com.sweeneyuk.filamentmanager.progress") {
-    let seg = parseInt(settings.segment || "1");
-    // total bar is 5 segments wide (144 * 5 = 720px)
-    let totalWidth = 144 * 5;
-    let progress = Math.max(0, Math.min(100, state.progress || 0)) / 100;
-    let filledWidth = totalWidth * progress;
-    
-    let xOffset = (seg - 1) * 144;
-    
-    ctx.fillStyle = "#1a1a1f";
-    ctx.fillRect(0, 0, 144, 144);
-    
+    // One bar spread over five keys (720px); each key shows its own slice.
+    const seg = parseInt(settings.segment || "1");
+    const barWidth = 144 * 5 - 20;
+
     ctx.save();
-    ctx.translate(-xOffset, 0);
-    
-    // Clip path for rounded corners
+    ctx.translate(-(seg - 1) * 144, 0);
+
     ctx.beginPath();
-    ctx.roundRect(10, 50, totalWidth - 20, 44, 22);
+    ctx.roundRect(10, 52, barWidth, 40, 20);
+    ctx.fillStyle = T.track;
+    ctx.fill();
+
     ctx.save();
     ctx.clip();
+    const filled = barWidth * progress / 100;
+    if (filled > 0) {
+      ctx.fillStyle = filament;
+      ctx.fillRect(10, 52, filled, 40);
+      ctx.fillStyle = T.outline;
+      ctx.fillRect(10 + filled - 3, 52, 3, 40);
+    }
+    ctx.restore();
 
-    // Draw the active portion
-    ctx.fillStyle = "#00c853";
-    ctx.fillRect(10, 50, filledWidth, 44);
-    
-    ctx.restore(); // remove clip
-    
-    // Border
-    ctx.strokeStyle = "#333338";
-    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(10, 52, barWidth, 40, 20);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = T.outline;
     ctx.stroke();
-    
-    ctx.restore(); // remove translate
+    ctx.restore();
 
-    // If segment 3, draw text (center)
     if (seg === 3) {
-      drawScaledText(ctx, `${Math.round(state.progress || 0)}%`, 72, 32, "#ffffff", 130, true);
+      roundBox(26, 46, 92, 52, 26, T.surface, T.line);
+      text(`${Math.round(progress)}%`, 72, 74, 32, T.text, { weight: 700, maxWidth: 80 });
     }
   }
   else if (action === "com.sweeneyuk.filamentmanager.tempnozzle") {
@@ -467,15 +622,7 @@ function drawKey(context, action, settings, state) {
     }
 
     if (isDual) {
-      drawScaledText(ctx, "Nozzles", 20, 20, "#00c853");
-
-      // Divider line down the middle
-      ctx.strokeStyle = "#38383f";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(72, 34);
-      ctx.lineTo(72, 134);
-      ctx.stroke();
+      label("Nozzles");
 
       const activeExt = state.activeExtruder !== undefined ? state.activeExtruder : 0;
       // In Bambu dual-nozzle, 0 = Right, 1 = Left. Also prioritize hotend target heating state.
@@ -483,29 +630,21 @@ function drawKey(context, action, settings, state) {
                             (activeExt === 0 && !(leftTarget > 0 && (!rightTarget || rightTarget === 0)));
       const isLeftActive = !isRightActive;
 
-      // Left nozzle column (center x=36)
-      const leftCol = isLeftActive ? "#00c853" : "#888888";
-      drawScaledText(ctx, "Left", 45, 15, leftCol, 60, true, 36);
-      drawScaledText(ctx, `${leftTemp || 0}°C`, 78, 22, "#ececec", 60, true, 36);
-      const leftTgtStr = (leftTarget !== undefined && leftTarget > 0) ? `Tgt: ${leftTarget}°` : "Off";
-      drawScaledText(ctx, leftTgtStr, 114, 14, "#888888", 62, false, 36);
-
-      // Right nozzle column (center x=108)
-      const rightCol = isRightActive ? "#00c853" : "#888888";
-      drawScaledText(ctx, "Right", 45, 15, rightCol, 60, true, 108);
-      drawScaledText(ctx, `${rightTemp || 0}°C`, 78, 22, "#ececec", 60, true, 108);
-      const rightTgtStr = (rightTarget !== undefined && rightTarget > 0) ? `Tgt: ${rightTarget}°` : "Off";
-      drawScaledText(ctx, rightTgtStr, 114, 14, "#888888", 62, false, 108);
+      const column = (x, name, temp, target, isActive) => {
+        roundBox(x, 40, 66, 98, 16, isActive ? T.accentSurface : T.raised, isActive ? T.accent : null);
+        const cx = x + 33;
+        text(name, cx, 58, 15, isActive ? T.accentText : T.muted, { weight: 700, maxWidth: 58 });
+        text(`${temp || 0}°`, cx, 90, 28, T.text, { weight: 700, maxWidth: 58 });
+        text(target > 0 ? `→ ${target}°` : "Off", cx, 120, 15, T.muted, { maxWidth: 58 });
+      };
+      column(4, "Left", leftTemp, leftTarget, isLeftActive);
+      column(74, "Right", rightTemp, rightTarget, isRightActive);
     } else {
-      drawScaledText(ctx, "Nozzle", 30, 28, "#00c853");
-      drawScaledText(ctx, `${state.nozzleTemp || 0}°C`, 75, 32, "#ececec");
-      drawScaledText(ctx, `Tgt: ${state.nozzleTarget || 0}°C`, 115, 18, "#888888", 130, false);
+      drawTemperature("Nozzle", state.nozzleTemp || 0, state.nozzleTarget || 0);
     }
   }
   else if (action === "com.sweeneyuk.filamentmanager.tempbed") {
-    drawScaledText(ctx, "Bed", 30, 28, "#00c853");
-    drawScaledText(ctx, `${state.bedTemp || 0}°C`, 75, 32, "#ececec");
-    drawScaledText(ctx, `Tgt: ${state.bedTarget || 0}°C`, 115, 18, "#888888", 130, false);
+    drawTemperature("Bed", state.bedTemp || 0, state.bedTarget || 0);
   }
   else if (action === "com.sweeneyuk.filamentmanager.tempchamber") {
     let rawTemp = state.chamberTemp || 0;
@@ -522,21 +661,14 @@ function drawKey(context, action, settings, state) {
       }
     }
 
-    if (target > 0) {
-      drawScaledText(ctx, "Chamber", 30, 28, "#00c853");
-      drawScaledText(ctx, `${rawTemp}°C`, 75, 32, "#ececec");
-      drawScaledText(ctx, `Tgt: ${target}°C`, 115, 18, "#888888", 130, false);
-    } else {
-      drawScaledText(ctx, "Chamber", 35, 28, "#00c853");
-      drawScaledText(ctx, `${rawTemp}°C`, 95, 32, "#ececec");
-    }
+    drawTemperature("Chamber", rawTemp, target > 0 ? target : null);
   }
   else if (action === "com.sweeneyuk.filamentmanager.energy") {
-    drawScaledText(ctx, "Energy", 28, 24, "#00c853");
-    
-    let kwh = state.currentEnergy !== undefined ? state.currentEnergy : 0;
-    let energyText = `${kwh.toFixed(2)}kWh`;
-    drawScaledText(ctx, energyText, 68, 26, "#ececec", 130, true);
+    label("Energy");
+
+    const kwh = state.currentEnergy !== undefined ? state.currentEnergy : 0;
+    text(kwh.toFixed(2), 72, 62, 42, T.text, { weight: 700 });
+    text("kWh", 72, 90, 16, T.muted);
 
     let cost = 0;
     if (state.currentEnergyCost !== undefined && state.currentEnergyCost > 0) {
@@ -544,28 +676,27 @@ function drawKey(context, action, settings, state) {
     } else if (kwh > 0 && state.energyRate > 0) {
       cost = kwh * state.energyRate;
     }
-    drawScaledText(ctx, `£${cost.toFixed(2)}`, 112, 22, "#fbbf24", 130, true);
+    pill(`£${cost.toFixed(2)}`, 120, "warning");
   }
   else if (action === "com.sweeneyuk.filamentmanager.cost" || action === "com.sweeneyuk.filamentmanager.filament") {
-    drawScaledText(ctx, "Filament", 28, 24, "#00c853");
-    
-    let usedGrams = 0;
-    if (state.totalGramsDeducted !== undefined && state.totalGramsDeducted > 0) {
-      usedGrams = state.totalGramsDeducted;
-    } else if (state.predictedWeights && state.predictedWeights.length > 0) {
-      let progress = Math.max(0, Math.min(100, state.progress || 0)) / 100;
-      let totalPred = state.predictedWeights.reduce((a, b) => a + b, 0);
-      usedGrams = totalPred * progress;
-    }
-    
-    drawScaledText(ctx, `${usedGrams.toFixed(1)}g`, 68, 28, "#ececec", 130, true);
+    label("Filament");
 
-    let totalTarget = (state.predictedWeights && state.predictedWeights.length > 0)
+    const totalTarget = (state.predictedWeights && state.predictedWeights.length > 0)
       ? state.predictedWeights.reduce((a, b) => a + b, 0)
       : 0;
 
+    let usedGrams = 0;
+    if (state.totalGramsDeducted !== undefined && state.totalGramsDeducted > 0) {
+      usedGrams = state.totalGramsDeducted;
+    } else if (totalTarget > 0) {
+      usedGrams = totalTarget * progress / 100;
+    }
+
+    text(`${usedGrams.toFixed(1)}g`, 72, 66, 40, T.text, { weight: 700 });
+
     if (totalTarget > 0) {
-      drawScaledText(ctx, `/ ${totalTarget.toFixed(0)}g`, 112, 18, "#888888", 130, false);
+      text(`of ${totalTarget.toFixed(0)}g`, 72, 100, 18, T.muted);
+      bar(18, 118, 108, 10, usedGrams / totalTarget, filament);
     }
   }
 
