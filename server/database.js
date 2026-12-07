@@ -62,6 +62,7 @@ const initDb = () => {
           used_weight REAL DEFAULT 0,
           shopify_variant_id TEXT,
           rfid TEXT UNIQUE,
+          tray_uuid TEXT,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (brand_id) REFERENCES brands(id),
           FOREIGN KEY (material_id) REFERENCES materials(id)
@@ -213,6 +214,7 @@ const initDb = () => {
       db.run('ALTER TABLE spools ADD COLUMN rfid TEXT', (err) => { 
         if (err && !err.message.includes("duplicate column name")) console.error("Migration error (rfid):", err.message); 
       });
+      db.run('ALTER TABLE spools ADD COLUMN tray_uuid TEXT', (err) => { /* ignore if exists */ });
       db.run('ALTER TABLE spools ADD COLUMN color_name TEXT', (err) => {
         // Multi-printer migration: Migrate global bambu settings to a printer record
         db.get("SELECT COUNT(*) as count FROM printers", (err, row) => {

@@ -6,7 +6,7 @@ const multer = require('multer');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
 const { db, initDb, populateDefaults } = require('./database');
-const { connectMqtt, getAmsStatus, getPrintState, setIo } = require('./mqtt');
+const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = require('./mqtt');
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
 const { resolveVariantId } = require('./geminiVariant');
@@ -853,39 +853,12 @@ app.post('/api/ams/assignments', (req, res) => {
       pState.initialAssignments[tray_id] = spool_id;
     }
 
-    // If this tray currently has a Bambu RFID tag_uid, link it to this spool!
-    try {
-      const amsStates = getAmsStatus();
-      const amsList = (amsStates && amsStates[printer_id]) || [];
-      let currentTagUid = null;
-      for (const unit of amsList) {
-        if (unit.tray && Array.isArray(unit.tray)) {
-          for (const t of unit.tray) {
-            if (`${unit.id}-${t.id}` === tray_id && t.tag_uid && t.tag_uid !== '0000000000000000') {
-              currentTagUid = t.tag_uid;
-              break;
-            }
-          }
-        }
-      }
-      
-      if (currentTagUid) {
-        db.run('INSERT OR IGNORE INTO spool_rfids (spool_id, rfid) VALUES (?, ?)', [spool_id, currentTagUid]);
-        db.run('UPDATE spools SET rfid = ? WHERE id = ? AND (rfid IS NULL OR rfid = "")', [currentTagUid, spool_id]);
-      }
-    } catch (e) {
-      console.error('[AMS] Error linking RFID on manual assignment:', e.message);
-    }
-
-    db.run(`
-      INSERT INTO ams_assignments (printer_id, tray_id, spool_id) 
-      VALUES (?, ?, ?) 
-      ON CONFLICT(printer_id, tray_id) DO UPDATE SET spool_id=excluded.spool_id
-    `, [printer_id, tray_id, spool_id], err => {
-      if (err) return res.status(500).json({ error: err.message });
-      broadcastAmsAssignments();
-      res.json({ success: true });
-    });
+    assignSpoolToTray(printer_id, tray_id, spool_id)
+      .then(() => {
+        broadcastAmsAssignments();
+        res.json({ success: true });
+      })
+      .catch(err => res.status(500).json({ error: err.message }));
   }
 });
 

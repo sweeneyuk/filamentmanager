@@ -2,6 +2,7 @@ const mqtt = require('mqtt');
 const { db, allQuery, getQuery, runQuery } = require('./database');
 const { getPrinterEnergyUsage, getEnergyRate } = require('./ha');
 const { getBambuVariantId } = require('./bambuCatalog');
+const { createAmsSync } = require('./amsSync');
 const { broadcastArchiveUpdated, broadcastSpoolUpdated } = require('./broadcast');
 
 const clients = {}; // printer_id -> mqtt client
@@ -1301,155 +1302,19 @@ const handlePrintStatus = async (printer, printData) => {
   }
 };
 
+const amsSync = createAmsSync({
+  getQuery,
+  allQuery,
+  runQuery,
+  getVariantId: getBambuVariantId,
+  isPrinting: (pid) => ['RUNNING', 'PAUSE'].includes(printStates[pid]?.status),
+  onSpoolAdded: (id) => ioInstance && ioInstance.emit('spool_added', { id }),
+  onSpoolUpdated: (id) => ioInstance && ioInstance.emit('spool_updated', { id })
+});
+
 async function syncAmsSpools(pid, amsDataArray) {
-  if (!Array.isArray(amsDataArray)) return;
-  
-  let didChangeAssignments = false;
-  const currentPrintStatus = printStates[pid]?.status;
-  const isPrinting = currentPrintStatus === 'RUNNING' || currentPrintStatus === 'PAUSE';
+  const didChangeAssignments = await amsSync.sync(pid, amsDataArray);
 
-  for (const amsUnit of amsDataArray) {
-    if (!amsUnit.tray || !Array.isArray(amsUnit.tray)) continue;
-    
-    for (let i = 0; i < amsUnit.tray.length; i++) {
-      const tray = amsUnit.tray[i];
-      if (tray.id === undefined) continue;
-      
-      const trayId = `${amsUnit.id}-${tray.id}`;
-      const tagUid = tray.tag_uid;
-      const subBrand = tray.tray_sub_brands;
-      
-      const isEmpty = !tray.tray_type || tray.tray_type === '';
-      if (isEmpty) {
-        // Do not auto-unassign spools while a print is actively running or paused,
-        // so transient empty reports or mid-print runouts do not lose the spool assignment before print finish.
-        if (!isPrinting) {
-          const existingAssign = await getQuery('SELECT spool_id FROM ams_assignments WHERE printer_id = ? AND tray_id = ?', [pid, trayId]);
-          if (existingAssign) {
-            await runQuery('DELETE FROM ams_assignments WHERE printer_id = ? AND tray_id = ?', [pid, trayId]);
-            didChangeAssignments = true;
-            console.log(`[MQTT] Unassigned spool from empty tray ${trayId}`);
-          }
-        }
-        continue;
-      }
-      
-      // We only auto-add Bambu smart spools (detected by valid RFID)
-      if (!tagUid || tagUid === '0000000000000000') {
-        continue;
-      }
-      
-      try {
-        // 1. Look up if this RFID is known (in spools.rfid or spool_rfids table)
-        let spool = await getQuery(`
-          SELECT s.id, s.brand_id, s.material_id, s.color, s.subtype, s.rfid
-          FROM spools s
-          LEFT JOIN spool_rfids sr ON sr.spool_id = s.id
-          WHERE s.rfid = ? OR sr.rfid = ?
-          LIMIT 1
-        `, [tagUid, tagUid]);
-        let spoolId;
-        
-        // Hoist the existing assignment check
-        const existingAssign = await getQuery('SELECT spool_id FROM ams_assignments WHERE printer_id = ? AND tray_id = ?', [pid, trayId]);
-        
-        // --- RFID Adoption / Dual-Tag Linking Logic ---
-        if (!spool && existingAssign) {
-          let assignedSpool = await getQuery('SELECT id, rfid FROM spools WHERE id = ?', [existingAssign.spool_id]);
-          if (assignedSpool) {
-            if (!assignedSpool.rfid) {
-              await runQuery('UPDATE spools SET rfid = ? WHERE id = ?', [tagUid, assignedSpool.id]);
-            }
-            await runQuery('INSERT OR IGNORE INTO spool_rfids (spool_id, rfid) VALUES (?, ?)', [assignedSpool.id, tagUid]);
-            spool = assignedSpool;
-            console.log(`[MQTT] Linked tag ${tagUid} to existing assigned spool ${assignedSpool.id}`);
-            
-            // Notify frontend that this spool got updated
-            if (ioInstance) ioInstance.emit('spool_updated', { id: spool.id, rfid: tagUid });
-          }
-        }
-
-        // --- Match single active unassigned Bambu spool of exact material & color (handles 2nd RFID tag on unassigned spool) ---
-        if (!spool && tray.tray_type) {
-          const hexColor = tray.tray_color ? `#${tray.tray_color.substring(0, 6)}` : '#FFFFFF';
-          const candidates = await allQuery(`
-            SELECT s.id, s.rfid
-            FROM spools s
-            JOIN brands b ON s.brand_id = b.id
-            JOIN materials m ON s.material_id = m.id
-            WHERE (b.name = 'Bambu' OR b.name = 'Bambu Lab')
-              AND m.name = ?
-              AND UPPER(s.color) = UPPER(?)
-              AND s.archived = 0
-              AND s.id NOT IN (SELECT spool_id FROM ams_assignments WHERE spool_id IS NOT NULL)
-          `, [tray.tray_type, hexColor]);
-
-          if (candidates && candidates.length === 1) {
-            const matched = candidates[0];
-            console.log(`[MQTT] Auto-linking secondary RFID ${tagUid} to single matching active Bambu spool ${matched.id}`);
-            await runQuery('INSERT OR IGNORE INTO spool_rfids (spool_id, rfid) VALUES (?, ?)', [matched.id, tagUid]);
-            if (!matched.rfid) {
-              await runQuery('UPDATE spools SET rfid = ? WHERE id = ?', [tagUid, matched.id]);
-            }
-            spool = matched;
-            if (ioInstance) ioInstance.emit('spool_updated', { id: spool.id, rfid: tagUid });
-          }
-        }
-        
-        if (!spool) {
-          // Auto-create spool
-          let brand = await getQuery("SELECT id FROM brands WHERE name = 'Bambu' OR name = 'Bambu Lab'");
-          let brandId = brand ? brand.id : null;
-          if (!brandId) {
-             const result = await runQuery("INSERT INTO brands (name, default_empty_weight) VALUES ('Bambu', 250)");
-             brandId = result.lastID;
-          }
-          
-          let material = await getQuery("SELECT id FROM materials WHERE name = ?", [tray.tray_type]);
-          let materialId = material ? material.id : null;
-          if (!materialId && tray.tray_type) {
-             const result = await runQuery("INSERT INTO materials (name) VALUES (?)", [tray.tray_type]);
-             materialId = result.lastID;
-          }
-          
-          const hexColor = tray.tray_color ? `#${tray.tray_color.substring(0, 6)}` : '#FFFFFF';
-          
-          let subtype = 'Basic';
-          if (subBrand && subBrand.toLowerCase().includes('matte')) subtype = 'Matte';
-          else if (subBrand && subBrand.toLowerCase().includes('silk')) subtype = 'Silk';
-          else if (subBrand && subBrand.toLowerCase().includes('support')) subtype = subBrand;
-          
-          const variantId = getBambuVariantId(tray.tray_type, subtype, hexColor);
-          
-          const result = await runQuery(`
-            INSERT INTO spools (brand_id, material_id, subtype, color, total_weight, empty_weight, used_weight, shopify_variant_id, rfid)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [brandId, materialId, subtype, hexColor, 1000, 250, 0, variantId, tagUid]);
-          
-          spoolId = result.lastID;
-          await runQuery('INSERT OR IGNORE INTO spool_rfids (spool_id, rfid) VALUES (?, ?)', [spoolId, tagUid]);
-          
-          // Emit WebSocket event so inventory page updates immediately
-          if (ioInstance) ioInstance.emit('spool_added', { id: spoolId });
-        } else {
-          spoolId = spool.id;
-        }
-        
-        // Auto-assign to ams_assignments
-        if (!existingAssign || existingAssign.spool_id !== spoolId) {
-          await runQuery(`
-            INSERT INTO ams_assignments (printer_id, tray_id, spool_id)
-            VALUES (?, ?, ?)
-            ON CONFLICT(printer_id, tray_id) DO UPDATE SET spool_id = excluded.spool_id
-          `, [pid, trayId, spoolId]);
-          didChangeAssignments = true;
-        }
-      } catch (e) {
-        console.error('[MQTT] AMS Sync Error for slot', trayId, ':', e.message);
-      }
-    }
-  }
-  
   // Broadcast updated assignments if they changed
   if (didChangeAssignments && ioInstance) {
     try {
@@ -1465,6 +1330,15 @@ async function syncAmsSpools(pid, amsDataArray) {
     }
   }
 }
+
+// A spool chosen by hand for a slot; takes over the identity of whatever roll is in it.
+const assignSpoolToTray = (pid, trayId, spoolId) => {
+  const units = Array.isArray(amsDataMap[pid]) ? amsDataMap[pid] : [];
+  const tray = units
+    .flatMap(unit => (unit.tray || []).map(t => ({ ...t, key: `${unit.id}-${t.id}` })))
+    .find(t => t.key === trayId);
+  return amsSync.assign(pid, trayId, spoolId, tray);
+};
 
 const getAmsStatus = () => {
   return amsDataMap;
@@ -1509,5 +1383,6 @@ module.exports = {
   disconnectPrinter,
   getAmsStatus,
   getPrintState,
+  assignSpoolToTray,
   setIo
 };
