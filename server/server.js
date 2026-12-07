@@ -9,6 +9,7 @@ const { db, initDb, populateDefaults } = require('./database');
 const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = require('./mqtt');
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
+const { redactUrl } = require('./redact');
 const { resolveVariantId } = require('./geminiVariant');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -86,7 +87,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 app.use((req, res, next) => {
-  console.log(`[ACCESS] ${req.method} ${req.url}`);
+  console.log(`[ACCESS] ${req.method} ${redactUrl(req.url)}`);
   next();
 });
 
