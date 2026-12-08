@@ -36,7 +36,39 @@ export function isEmptyHolder(unit, assignments) {
   return !trays.some((_, i) => hasValue(assignments?.[trayKey(unit.id, i)]));
 }
 
-export function slotView(unit, index, { assignments, spools, state, threshold }) {
+const isBambuTag = (tray) => {
+  const id = String(tray?.tray_uuid || tray?.tag_uid || '');
+  return id !== '' && !/^0+$/.test(id);
+};
+
+// Compare the app's remaining weight with the AMS's own estimate (Bambu RFID spools only).
+// Returns { appGrams, amsGrams } when they differ by more than thresholdPct of the spool, else null.
+export function amsDrift(spool, tray, thresholdPct) {
+  if (!spool || !tray || !isBambuTag(tray)) return null;
+  const remain = Number(tray.remain);
+  const weight = Number(tray.tray_weight);
+  if (!Number.isFinite(remain) || remain < 0 || !(weight > 0)) return null;
+  const appGrams = Math.round(remainingGrams(spool));
+  const amsGrams = Math.round((remain / 100) * weight);
+  return Math.abs(appGrams - amsGrams) > (thresholdPct / 100) * weight ? { appGrams, amsGrams } : null;
+}
+
+// Drift for a spool wherever it is loaded. ams: { printerId: units[] }, assignments: { printerId: { trayKey: spoolId } }.
+export function spoolDrift(spool, { ams, assignments, driftPct }) {
+  if (!spool) return null;
+  for (const [printerId, units] of Object.entries(ams || {})) {
+    for (const unit of Array.isArray(units) ? units : []) {
+      for (let i = 0; i < (unit.tray || []).length; i++) {
+        if (assignments?.[printerId]?.[trayKey(unit.id, i)] == spool.id) { // eslint-disable-line eqeqeq
+          return amsDrift(spool, unit.tray[i], driftPct);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function slotView(unit, index, { assignments, spools, state, threshold, driftPct = 10 }) {
   const key = trayKey(unit.id, index);
   const tray = unit.tray?.[index] || {};
   const assigned = assignments?.[key];
@@ -56,6 +88,7 @@ export function slotView(unit, index, { assignments, spools, state, threshold })
     feeding: state?.currentTrayId === key,
     inUse: Boolean(state?.activeTrays?.includes(key)),
     stock: spool ? stockState(spool, threshold) : null,
+    drift: spool ? amsDrift(spool, tray, driftPct) : null,
   };
 }
 

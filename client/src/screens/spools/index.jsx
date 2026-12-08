@@ -10,7 +10,7 @@ import LoadError from '../../ui/LoadError';
 import SpoolForm from './SpoolForm';
 import useMediaQuery, { PHONE } from '../../hooks/useMediaQuery';
 import { formatMoney } from '../../lib/format.js';
-import { filterSpools, sortSpools, loadSortConfig, loadViewMode, lowStockThreshold } from '../../lib/spools.js';
+import { filterSpools, sortSpools, loadSortConfig, loadViewMode, lowStockThreshold, driftThreshold } from '../../lib/spools.js';
 import useSpoolData from './useSpoolData';
 import useSpoolActions from './useSpoolActions';
 import { spoolView } from './view';
@@ -65,7 +65,7 @@ export default function Spools() {
   const money = useCallback((v) => formatMoney(v, settings.currency), [settings.currency]);
 
   const views = useMemo(() => {
-    const ctx = { threshold, settings, assignments: data?.assignments, printers: data?.printers };
+    const ctx = { threshold, settings, assignments: data?.assignments, printers: data?.printers, ams: data?.ams, driftPct: driftThreshold(settings) };
     return sortSpools(filterSpools(spools, filter, threshold), sort).map((s) => spoolView(s, ctx));
   }, [spools, filter, threshold, sort, settings, data]);
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { unitName, slotNumber, trayKey, humidityLabel, isEmptyHolder, slotView, spoolLocation } from './ams.js'
+import { unitName, slotNumber, trayKey, humidityLabel, isEmptyHolder, slotView, spoolLocation, amsDrift, spoolDrift } from './ams.js'
 
 test('unitName', () => {
   assert.equal(unitName({}, 1, '0'), 'AMS 1')
@@ -60,4 +60,40 @@ test('spoolLocation', () => {
   assert.equal(spoolLocation(1, { assignments: { 1: { '254-0': 1 } }, printers, settings: {} }), 'X2D - External Spool')
   assert.equal(spoolLocation(2, { assignments: { 1: { '0-3': 1 } }, printers, settings: {} }), null)
   assert.equal(spoolLocation(1, { assignments: { 7: { '0-0': 1 } }, printers, settings: {} }), 'Printer 7 - AMS 1 Slot 1')
+})
+
+const tagged = (remain, weight = '1000') => ({ tray_uuid: '245704138F104A04A011645ECC9BBCA8', remain, tray_weight: weight })
+const spoolLeft = (left) => ({ total_weight: 1000, used_weight: 1000 - left })
+
+test('amsDrift flags app and AMS weights that differ by more than the threshold', () => {
+  assert.deepEqual(amsDrift(spoolLeft(550), tagged(40), 10), { appGrams: 550, amsGrams: 400 })
+})
+
+test('amsDrift is null within the threshold', () => {
+  assert.equal(amsDrift(spoolLeft(450), tagged(40), 10), null)
+})
+
+test('amsDrift is null when the AMS has no reading or the spool has no Bambu tag', () => {
+  assert.equal(amsDrift(spoolLeft(500), tagged(-1), 10), null)
+  assert.equal(amsDrift(spoolLeft(500), { tray_uuid: '00000000000000000000000000000000', remain: 40, tray_weight: '1000' }, 10), null)
+  assert.equal(amsDrift(spoolLeft(500), { remain: 40, tray_weight: '1000' }, 10), null)
+  assert.equal(amsDrift(null, tagged(40), 10), null)
+})
+
+test('slotView carries drift for an assigned tagged spool', () => {
+  const unit = { id: '0', tray: [tagged(40)] }
+  const spools = [{ id: 13, ...spoolLeft(550) }]
+  const v = slotView(unit, 0, { assignments: { '0-0': 13 }, spools, state: {}, threshold: 200, driftPct: 10 })
+  assert.deepEqual(v.drift, { appGrams: 550, amsGrams: 400 })
+})
+
+test('spoolDrift finds the drift for a spool loaded in any AMS slot', () => {
+  const ams = { 1: [{ id: '1', tray: [{}, {}, tagged(40)] }] }
+  const spool = { id: 13, ...spoolLeft(550) }
+  assert.deepEqual(spoolDrift(spool, { ams, assignments: { 1: { '1-2': 13 } }, driftPct: 10 }), { appGrams: 550, amsGrams: 400 })
+  assert.equal(spoolDrift({ id: 99, ...spoolLeft(500) }, { ams, assignments: { 1: { '1-2': 13 } }, driftPct: 10 }), null)
+})
+
+test('amsDrift at exactly the threshold is not flagged', () => {
+  assert.equal(amsDrift(spoolLeft(500), tagged(40), 10), null)
 })

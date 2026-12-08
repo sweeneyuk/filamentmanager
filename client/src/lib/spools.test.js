@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  remainingGrams, remainingFraction, lowStockThreshold, stockState, filterSpools, sortSpools,
+  remainingGrams, remainingFraction, lowStockThreshold, driftThreshold, stockState, filterSpools, sortSpools,
   loadSortConfig, loadViewMode, materialTotals, scrapSpools, restockUrl, quoteSpoolCost,
 } from './spools.js'
 
@@ -72,4 +72,10 @@ test('quoteSpoolCost', () => {
   assert.equal(quoteSpoolCost(50, 2, { cost: 20, total_weight: 500 }), 4)
   assert.equal(quoteSpoolCost(50, 2, { cost: 20 }), 0)
   assert.equal(quoteSpoolCost(50, 1, null), 0)
+})
+
+test('driftThreshold defaults to 10 and reads the setting', () => {
+  assert.equal(driftThreshold({}), 10)
+  assert.equal(driftThreshold({ ams_drift_threshold_pct: '15' }), 15)
+  assert.equal(driftThreshold({ ams_drift_threshold_pct: 'x' }), 10)
 })

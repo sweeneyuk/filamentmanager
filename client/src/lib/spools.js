@@ -23,6 +23,12 @@ export function lowStockThreshold(settings) {
   return Number.isFinite(n) ? n : 200;
 }
 
+// How far (as % of the spool) app and AMS weights may differ before a slot is flagged.
+export function driftThreshold(settings) {
+  const n = parseInt(settings?.ams_drift_threshold_pct, 10);
+  return Number.isFinite(n) && n > 0 ? n : 10;
+}
+
 export function stockState(spool, threshold) {
   const left = num(spool?.total_weight) - num(spool?.used_weight);
   if (left <= 0) return 'out';

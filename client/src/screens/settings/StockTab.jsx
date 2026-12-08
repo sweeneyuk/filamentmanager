@@ -16,6 +16,9 @@ export default function StockTab({ settings, onChange }) {
           <Field label="Low stock threshold (g)" hint="Spools with less than this left are marked low stock.">
             <input type="number" name="low_stock_threshold" value={v('low_stock_threshold')} onChange={onChange} placeholder="200" />
           </Field>
+          <Field label="AMS weight check (%)" hint="Warn when the app and the AMS disagree by more than this much of the spool.">
+            <input type="number" name="ams_drift_threshold_pct" value={v('ams_drift_threshold_pct')} onChange={onChange} placeholder="10" min="1" max="100" />
+          </Field>
           <Field label="Bambu store base URL" hint="Leave blank for https://uk.store.bambulab.com">
             <input type="text" name="bambu_store_region" value={v('bambu_store_region')} onChange={onChange} placeholder="https://uk.store.bambulab.com" />
           </Field>

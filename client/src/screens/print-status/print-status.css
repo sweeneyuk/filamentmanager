@@ -102,6 +102,7 @@
 .ps-slot__flag, .ps-panel__flag { font-size: var(--fs-tiny); font-weight: 700; padding: 2px 8px; border-radius: var(--r-pill); }
 .ps-slot__flag.is-low, .ps-panel__flag.is-low { background: var(--warning-soft); color: var(--warning); }
 .ps-slot__flag.is-out, .ps-panel__flag.is-out { background: var(--danger-soft); color: var(--danger); }
+.ps-slot__flag.is-drift { background: var(--info-soft, var(--warning-soft)); color: var(--info, var(--warning)); }
 .ps-panel__flag { display: inline-block; margin-top: 6px; }
 
 .ps-holders { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted); font-size: var(--fs-small); }

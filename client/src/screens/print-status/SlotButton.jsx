@@ -15,6 +15,7 @@ export default function SlotButton({ view, onOpen }) {
           <span className="ps-slot__mat">{view.material || 'Unknown'}</span>
           {view.stock === 'low' && <span className="ps-slot__flag is-low">Low stock</span>}
           {view.stock === 'out' && <span className="ps-slot__flag is-out">Ran out</span>}
+          {view.drift && <span className="ps-slot__flag is-drift" title={`App: ${view.drift.appGrams} g, AMS: ${view.drift.amsGrams} g`}>Check weight</span>}
         </>
       )}
       {view.kind === 'unassigned' && (

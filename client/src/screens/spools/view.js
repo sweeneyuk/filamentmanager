@@ -1,6 +1,6 @@
 import { colorName } from '../../lib/colors.js';
 import { remainingGrams, remainingFraction, stockState, restockUrl } from '../../lib/spools.js';
-import { spoolLocation } from '../../lib/ams.js';
+import { spoolLocation, spoolDrift } from '../../lib/ams.js';
 
 export const COLUMNS = [
   { key: 'id', label: 'ID' },
@@ -38,6 +38,7 @@ export function spoolView(spool, ctx) {
     lastUsed: date(spool.last_used_at) || 'Never',
     restock: url && stock !== 'ok' ? url : null,
     archived: Boolean(spool.archived),
+    drift: spoolDrift(spool, { ams: ctx.ams, assignments: ctx.assignments, driftPct: ctx.driftPct ?? 10 }),
   };
 }
 
