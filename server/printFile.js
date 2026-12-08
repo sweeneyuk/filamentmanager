@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
-const { runQuery } = require('./database');
+const { runQuery, getQuery } = require('./database');
 const { connectFtp, findRemotePrintFile, detectPlateNumber, slicerWeightsFromZip } = require('./ftp');
 const { extract3mfThumbnailBuffer } = require('./3mfUtils');
 const { parseGcodeUsage } = require('./gcodeUsage');
@@ -113,4 +113,12 @@ function deletePrintFiles(archiveId, relPath) {
   }
 }
 
-module.exports = { savePrintFile, loadUsage, printFileAbsPath, downloadName, deletePrintFiles };
+// GET /api/archives/:id/file — the print's saved sliced file, named after the print.
+async function sendPrintFile(req, res) {
+  const row = await getQuery('SELECT print_name, print_file_path FROM archives WHERE id = ?', [req.params.id]).catch(() => null);
+  const abs = row ? printFileAbsPath(row.print_file_path) : null;
+  if (!abs || !fs.existsSync(abs)) return res.status(404).json({ error: 'No saved file for this print' });
+  return res.download(abs, downloadName(row.print_name, row.print_file_path));
+}
+
+module.exports = { savePrintFile, loadUsage, printFileAbsPath, downloadName, deletePrintFiles, sendPrintFile };

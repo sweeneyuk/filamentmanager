@@ -520,6 +520,9 @@ app.post('/api/gemini/resolve-variant', async (req, res) => {
   }
 });
 
+// GET /api/archives/:id/file — download the print's saved sliced file
+app.get('/api/archives/:id/file', require('./printFile').sendPrintFile);
+
 // GET /api/archives
 app.get('/api/archives', (req, res) => {
   // Join to the archive_spools junction table for accurate per-print spool tracking
@@ -573,9 +576,10 @@ app.delete('/api/archives/:id', (req, res) => {
   const id = req.params.id;
   
   // First, fetch the media paths so we can delete the files
-  db.get('SELECT timelapse_path, photo_path, thumbnail_path FROM archives WHERE id = ?', [id], (err, row) => {
+  db.get('SELECT timelapse_path, photo_path, thumbnail_path, print_file_path FROM archives WHERE id = ?', [id], (err, row) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!row) return res.status(404).json({ error: 'Archive not found' });
+    require('./printFile').deletePrintFiles(id, row.print_file_path);
     
     // Delete media files to free up disk space
     const fs = require('fs');

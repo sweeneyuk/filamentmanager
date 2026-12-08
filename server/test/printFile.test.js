@@ -112,3 +112,41 @@ test('downloadName keeps safe characters and adds the extension', () => {
   assert.equal(downloadName('a/b:c', '/prints/1.gcode.3mf'), 'abc.gcode.3mf');
   assert.equal(downloadName('', '/prints/1.gcode'), 'print.gcode');
 });
+
+const fakeRes = () => {
+  const r = { statusCode: 200, body: null, downloaded: null };
+  r.status = (c) => { r.statusCode = c; return r; };
+  r.json = (b) => { r.body = b; return r; };
+  r.download = (abs, name) => { r.downloaded = { abs, name }; return r; };
+  return r;
+};
+
+test('sendPrintFile downloads the saved file under the print name', async () => {
+  const { sendPrintFile } = require('../printFile');
+  const id = await newArchive();
+  fs.mkdirSync(path.join(dataDir, 'prints'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'prints', `${id}.gcode.3mf`), 'x');
+  await dbm.runQuery("UPDATE archives SET print_name = 'Gridfinity 2x2x3', print_file_path = ? WHERE id = ?", [`/prints/${id}.gcode.3mf`, id]);
+  const res = fakeRes();
+  await sendPrintFile({ params: { id: String(id) } }, res);
+  assert.deepEqual(res.downloaded, { abs: path.join(dataDir, 'prints', `${id}.gcode.3mf`), name: 'Gridfinity 2x2x3.gcode.3mf' });
+});
+
+test('sendPrintFile returns 404 when the print has no saved file', async () => {
+  const { sendPrintFile } = require('../printFile');
+  const id = await newArchive();
+  const res = fakeRes();
+  await sendPrintFile({ params: { id: String(id) } }, res);
+  assert.equal(res.statusCode, 404);
+  assert.equal(res.downloaded, null);
+});
+
+test('deletePrintFiles removes the file and its usage cache', async () => {
+  const { deletePrintFiles } = require('../printFile');
+  const d = path.join(dataDir, 'prints');
+  fs.writeFileSync(path.join(d, '900.gcode.3mf'), 'x');
+  fs.writeFileSync(path.join(d, '900.usage.json'), '{}');
+  deletePrintFiles(900, '/prints/900.gcode.3mf');
+  assert.ok(!fs.existsSync(path.join(d, '900.gcode.3mf')));
+  assert.ok(!fs.existsSync(path.join(d, '900.usage.json')));
+});
