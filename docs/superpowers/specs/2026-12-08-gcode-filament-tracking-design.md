@@ -1,7 +1,7 @@
 # Filament Manager: saved print files and G-code filament tracking
 
 Date: 8 December 2026
-Status: draft for owner approval
+Status: approved by the owner, 8 December 2026
 Repository: `sweeneyuk/filamentmanager`, read at commit `6e8c3ca` plus the stale-layer fix on `fix/stale-layer-deduction`
 
 ## 1. Intent
@@ -15,7 +15,7 @@ Filament was tracked layer by layer so failed prints would be charged for what w
 **Goals**
 
 - Keep each print's `.gcode.3mf` and offer it as a download from history.
-- Deduct filament once per print, at the end, from the G-code: full totals on FINISH; usage up to the last layer reached on FAILED.
+- Deduct filament once per print, at the end, from the G-code: full totals on FINISH; usage up to the last layer reached on FAILED or cancelled.
 - Accurate per-filament amounts for multi-colour prints, including flush/purge.
 - Survive a server restart mid-print.
 - Flag RFID Bambu spools whose app weight disagrees with the AMS remaining %.
@@ -72,7 +72,8 @@ The owner chose approach 1 on 8 December 2026.
 ### 5.4 End of print
 
 - FINISH: deduct `totals` per filament.
-- FAILED: deduct table layers `0..max_layer_reached` (the layer in progress counts as done).
+- FAILED or cancelled: deduct table layers `0..max_layer_reached` (the layer in progress counts as done). A cancel stopped before the first layer is charged for layer 0 only (purge and prime line).
+- Cancelled prints: Bambu reports a user cancel as `gcode_state: FAILED` with `print_error` 50348044 (0x0300400C). The app does not tell these apart today. Record them with archive status `CANCELLED` so history shows "Cancelled", and deduct exactly as for FAILED. Other `FAILED` prints keep status `FAILED`. Anything that filters or styles by status (history, analytics, Stream Deck) treats `CANCELLED` like `FAILED`.
 - One `UPDATE spools` per spool, `archive_spools` rows and `archives.filament_used_g` written from the same numbers.
 - Spool run-out / auto-refill: the existing takeover tracking records the layer at which the tray switched; grams for layers before the switch go to the old spool, after it to the new one.
 - Guard: a print (archive id) is deducted at most once (`archives.deducted_at` timestamp column, checked before deducting). Fixes the double-deduct on IDLE blips and repeated FINISH messages.
@@ -83,7 +84,7 @@ The owner chose approach 1 on 8 December 2026.
 
 ### 5.6 Fallback
 
-- No G-code available: use the slicer `used_g` per filament from `slice_info.config` (as today); FAILED uses `used_g × progress`. If no file can be found at all, nothing is deducted and the history card shows "usage unknown" so the owner can adjust the spool by hand. Log which source was used and store it on the archive (`usage_source`: `gcode` | `slicer` | `none`).
+- No G-code available: use the slicer `used_g` per filament from `slice_info.config` (as today); FAILED or cancelled uses `used_g × progress`. If no file can be found at all, nothing is deducted and the history card shows "usage unknown" so the owner can adjust the spool by hand. Log which source was used and store it on the archive (`usage_source`: `gcode` | `slicer` | `none`).
 
 ### 5.7 AMS cross-check
 
