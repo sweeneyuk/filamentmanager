@@ -807,7 +807,7 @@ app.get('/api/analytics', (req, res) => {
     LEFT JOIN spools sp ON aps.spool_id = sp.id
     LEFT JOIN brands b ON sp.brand_id = b.id
     LEFT JOIN materials m ON sp.material_id = m.id
-    WHERE a.status IN ('FINISH', 'COMPLETED', 'FAILED')
+    WHERE a.status IN ('FINISH', 'COMPLETED', 'FAILED', 'CANCELLED')
     ORDER BY a.created_at ASC
   `;
   db.all(query, [], (err, rows) => {

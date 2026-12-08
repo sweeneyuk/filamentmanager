@@ -206,6 +206,8 @@ const initDb = () => {
       db.run("ALTER TABLE archives ADD COLUMN max_layer_reached INTEGER", () => {});
       db.run("ALTER TABLE archives ADD COLUMN deducted_at DATETIME", () => {});
       db.run("ALTER TABLE archives ADD COLUMN usage_source TEXT", () => {});
+      db.run("ALTER TABLE archives ADD COLUMN filament_trays TEXT", () => {});
+      db.run("ALTER TABLE archives ADD COLUMN print_task_id TEXT", () => {});
       db.run("ALTER TABLE ams_assignments ADD COLUMN printer_id INTEGER", () => {});
 
       // Migrations for existing databases

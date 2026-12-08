@@ -44,10 +44,10 @@ function syntheticGcode(layers = 175) {
   return out.join('\n');
 }
 
-function addRemote3mf(remotePath, gcodeText) {
+function addRemote3mf(remotePath, gcodeText, sliceInfo) {
   const zip = new AdmZip();
   zip.addFile('Metadata/plate_1.gcode', Buffer.from(gcodeText));
-  zip.addFile('Metadata/slice_info.config', Buffer.from(
+  zip.addFile('Metadata/slice_info.config', Buffer.from(sliceInfo ||
     '<config><plate><metadata key="index" value="1"/><filament id="1" type="PLA" used_g="56.74"/></plate></config>'));
   const local = path.join(dataDir, `remote_${Object.keys(remoteFiles).length}.3mf`);
   zip.writeZip(local);

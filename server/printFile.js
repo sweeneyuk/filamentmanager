@@ -71,7 +71,7 @@ async function savePrintFile(printer, { gcodeFile, subtaskName, archiveId }) {
       thumbnailBuffer = extract3mfThumbnailBuffer(zip, platePicked);
     }
 
-    if (table) fs.writeFileSync(usagePath(archiveId), JSON.stringify({ ...table, slicer }));
+    fs.writeFileSync(usagePath(archiveId), JSON.stringify({ ...(table || {}), slicer }));
     const filePath = `/prints/${archiveId}${ext}`;
     await runQuery('UPDATE archives SET print_file_path = ? WHERE id = ?', [filePath, archiveId]);
     console.log(`[PrintFile] Saved ${remotePath} as ${filePath} (${table ? 'G-code usage parsed' : 'no G-code found'})`);

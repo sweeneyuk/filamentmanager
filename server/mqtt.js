@@ -275,33 +275,57 @@ const syncSlotTrays = (pid, state) => {
 const CANCEL_PRINT_ERROR = 50348044; // Bambu: "print task was cancelled" (0x0300400C)
 const FILE_RETRY_MS = () => parseInt(process.env.FM_FILE_RETRY_MS || '15000', 10);
 
+// Follow auto-refill takeovers back to the tray a slot started on (settleUsage re-applies them per layer).
+const originalTray = (state, tray) => {
+  const seen = new Set();
+  let t = tray;
+  while (t && state.takeoverMap?.[t] && !seen.has(t)) { seen.add(t); t = state.takeoverMap[t]; }
+  return t;
+};
+
 /**
- * AMS tray for a project filament index (0-based) from the G-code usage table.
+ * Tray for each filament the print uses, resolved from live state.
+ * Keys are project filament indices (G-code table) or slicer slot indices (slicer fallback).
+ * Returns { trays, confident } — confident entries come from a real mapping, not a guess.
  */
-const trayForProjectFilament = (state, f) => {
-  const i = (state.slicerFilaments || []).findIndex(x => x && x.id !== undefined && parseInt(x.id, 10) - 1 === Number(f));
-  if (i !== -1 && state.activeSlotTrays?.[i]) return state.activeSlotTrays[i];
-  if (state.rawMappingTrays?.[f]) return state.rawMappingTrays[f];
-  if (state.validMappingTrays?.length === 1) return state.validMappingTrays[0];
-  return state.activeTrays?.[0] || state.currentTrayId || null;
-};
-
-const filamentTraysForTable = (state) => {
-  const out = {};
-  for (const f of Object.keys(state.usageTable?.totals || {})) {
-    const tray = trayForProjectFilament(state, f);
-    if (tray) out[f] = tray;
+const resolveTrays = (state, { table, slicer }) => {
+  const trays = {};
+  const confident = {};
+  const slicerFilaments = slicer?.filaments || state.slicerFilaments || [];
+  const guess = state.validMappingTrays?.length === 1 ? state.validMappingTrays[0] : (state.activeTrays?.[0] || state.currentTrayId || null);
+  if (table && table.layers) {
+    for (const f of Object.keys(table.totals || {})) {
+      const i = slicerFilaments.findIndex(x => x && x.id !== undefined && parseInt(x.id, 10) - 1 === Number(f));
+      const fromSlot = i !== -1 ? state.activeSlotTrays?.[i] : null;
+      const fromMapping = state.rawMappingTrays?.[f];
+      const tray = fromSlot || fromMapping;
+      if (tray) { trays[f] = originalTray(state, tray); confident[f] = true; }
+      else if (guess) trays[f] = guess;
+    }
+  } else {
+    (slicer?.weights || state.predictedWeights || []).forEach((_, i) => {
+      const tray = state.activeSlotTrays?.[i] || state.activeTrays?.[i];
+      if (tray) { trays[i] = originalTray(state, tray); confident[i] = true; }
+      else if (i === 0 && guess) trays[i] = guess;
+    });
   }
-  return out;
+  return { trays, confident };
 };
 
-const slotTraysForSlicer = (state) => {
-  const out = {};
-  (state.predictedWeights || []).forEach((_, i) => {
-    const tray = state.activeSlotTrays?.[i] || state.activeTrays?.[i] || (i === 0 ? state.currentTrayId : null);
-    if (tray) out[i] = tray;
-  });
-  return out;
+// Store confidently-known trays on the archive so a restart can still settle correctly.
+const persistTrays = async (state) => {
+  const archiveId = state.archiveId;
+  if (!archiveId || (!state.usageTable && !state.predictedWeights?.length)) return;
+  const { trays, confident } = resolveTrays(state, { table: state.usageTable, slicer: null });
+  const known = Object.fromEntries(Object.entries(trays).filter(([k]) => confident[k]));
+  const json = JSON.stringify(known);
+  if (!Object.keys(known).length || json === state.persistedTrays) return;
+  state.persistedTrays = json;
+  try {
+    const row = await getQuery('SELECT filament_trays FROM archives WHERE id = ?', [archiveId]);
+    const merged = { ...(row?.filament_trays ? JSON.parse(row.filament_trays) : {}), ...known };
+    await runQuery('UPDATE archives SET filament_trays = ? WHERE id = ?', [JSON.stringify(merged), archiveId]);
+  } catch (_) {}
 };
 
 /**
@@ -345,7 +369,7 @@ const loadPrintUsage = async (printer, state, printData, archiveId) => {
       state.layerCounts = res.slicer?.layerCounts || null;
       state.activeGcodeFile = res.filePath;
       syncSlotTrays(printer.id, state);
-      if (state.usageTable) state.filamentTrays = filamentTraysForTable(state);
+      persistTrays(state);
       if (res.thumbnailBuffer && !state.thumbnailPath) {
         try {
           state.thumbnailPath = writeThumbnail(res.thumbnailBuffer);
@@ -493,6 +517,8 @@ const handlePrintStatus = async (printer, printData) => {
       state.recoveredMidPrint = true;
     } else {
       state.status = newStatus;
+      // Server came back after the print ended: settle it once the message has been merged below.
+      if (newStatus === 'FINISH' || newStatus === 'FAILED') state.settleOnFirstPayload = true;
     }
   }
 
@@ -677,6 +703,7 @@ const handlePrintStatus = async (printer, printData) => {
           const targetSlot = unmappedSlots[0];
           state.activeSlotTrays[targetSlot] = state.currentTrayId;
           console.log(`[MQTT ${pid}] Dynamically mapped slicer slot ${targetSlot} to active tray ${state.currentTrayId} on layer ${state.layerNum}`);
+          persistTrays(state);
         }
       }
     }
@@ -827,6 +854,130 @@ const handlePrintStatus = async (printer, printData) => {
     }
   };
 
+  const printTaskId = () => {
+    const id = printData.subtask_id ?? printData.task_id ?? state.raw?.subtask_id ?? state.raw?.task_id;
+    return id !== undefined && id !== null && String(id) !== '' && String(id) !== '0' ? String(id) : null;
+  };
+  const printError = () => Number(printData.print_error ?? state.raw?.print_error);
+  const outcomeFor = (status) => (status === 'FAILED' && printError() === CANCEL_PRINT_ERROR ? 'CANCELLED' : status);
+
+  // Everything a settlement needs from live state, copied before any await so later messages can't change it.
+  const snapshot = () => ({
+    archiveId: state.archiveId,
+    maxLayer: state.maxLayerReached ?? -1,
+    name: state.name,
+    startTime: state.startTime,
+    startEnergy: state.startEnergy,
+    progress: state.progress,
+    thumbnailPath: state.thumbnailPath,
+    takeovers: [...(state.takeovers || [])],
+    takeoverMap: { ...(state.takeoverMap || {}) },
+    initialAssignments: { ...(state.initialAssignments || {}) },
+    runoutSpools: { ...(state.runoutSpools || {}) },
+    usageReady: state._usageReady,
+  });
+
+  /**
+   * Settle one print, once. Claims the archive atomically, then reads the usage table from the saved
+   * cache and trays from live state (if this print is still current) or from what was stored on the archive.
+   */
+  const settleArchive = async (archiveId, outcome, snap, { reportedLayer } = {}) => {
+    const claim = await runQuery('UPDATE archives SET deducted_at = CURRENT_TIMESTAMP WHERE id = ? AND deducted_at IS NULL', [archiveId]);
+    if (!claim || claim.changes !== 1) {
+      console.log(`[MQTT ${pid}] Print ${archiveId} already settled; skipping.`);
+      return false;
+    }
+    if (snap?.usageReady) await snap.usageReady;
+
+    const row = await getQuery('SELECT print_name, created_at, max_layer_reached, filament_trays, thumbnail_path FROM archives WHERE id = ?', [archiveId]);
+    const cache = loadUsage(archiveId);
+    const table = cache && cache.layers ? cache : null;
+    const slicer = cache?.slicer || null;
+
+    const live = state.archiveId === archiveId
+      ? resolveTrays(state, { table, slicer })
+      : { trays: {}, confident: {} };
+    const stored = row?.filament_trays ? JSON.parse(row.filament_trays) : {};
+    const slotTrays = {};
+    for (const k of new Set([...Object.keys(live.trays), ...Object.keys(stored)])) {
+      slotTrays[k] = live.confident[k] ? live.trays[k] : (stored[k] || live.trays[k]);
+    }
+
+    const assignMap = { ...(snap?.initialAssignments || {}) };
+    try {
+      (await allQuery('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid])).forEach(r => {
+        if (r.tray_id && r.spool_id && !assignMap[r.tray_id]) assignMap[r.tray_id] = r.spool_id;
+      });
+    } catch (_) {}
+    for (const [tId, sId] of Object.entries(snap?.runoutSpools || {})) if (!assignMap[tId]) assignMap[tId] = sId;
+
+    const maxLayer = Math.max(snap?.maxLayer ?? -1, row?.max_layer_reached ?? -1, Number.isFinite(reportedLayer) ? reportedLayer : -1);
+    const result = settleUsage({
+      table,
+      slicerWeights: slicer?.weights || null,
+      outcome,
+      maxLayer,
+      progress: snap?.progress ?? state.progress,
+      slotTrays,
+      takeovers: snap?.takeovers || [],
+      assignMap,
+    });
+    console.log(`[MQTT ${pid}] Settling ${outcome} print ${archiveId}: ${result.total.toFixed(2)}g from ${result.source} (layer ${maxLayer})`, result.perSpool);
+
+    const costMap = {};
+    try {
+      (await allQuery('SELECT id, cost, total_weight FROM spools')).forEach(s => {
+        costMap[s.id] = (s.cost > 0 && s.total_weight > 0) ? (s.cost / s.total_weight) : 0;
+      });
+    } catch (_) {}
+    let filamentCost = 0;
+    const name = snap?.name || row?.print_name || subTaskName || 'Unknown Print';
+    for (const [sIdStr, grams] of Object.entries(result.perSpool)) {
+      const spoolId = parseInt(sIdStr, 10);
+      filamentCost += grams * (costMap[spoolId] || 0);
+      await runQuery('UPDATE spools SET used_weight = MIN(total_weight, used_weight + ?), last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
+        [grams, name, spoolId]);
+      broadcastSpoolUpdated(spoolId);
+    }
+
+    const startTime = snap?.startTime || (row?.created_at ? new Date(String(row.created_at).replace(' ', 'T') + 'Z') : new Date());
+    const durationSeconds = Math.max(0, Math.round((Date.now() - startTime.getTime()) / 1000));
+    let energyUsed = 0;
+    let energyCost = 0;
+    if (snap?.startEnergy !== undefined) {
+      energyUsed = Math.max(0, (await getPrinterEnergyUsage()) - snap.startEnergy);
+      energyCost = energyUsed * (await getEnergyRate());
+    }
+    const filamentUsed = result.source === 'none' ? null : result.total;
+    const thumbnailPath = snap?.thumbnailPath || null;
+
+    await runQuery(`
+      UPDATE archives SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost = ?, filament_used_g = ?, filament_cost = ?,
+        total_cost = ?, thumbnail_path = COALESCE(?, thumbnail_path), usage_source = ?, max_layer_reached = ?
+      WHERE id = ?
+    `, [outcome, durationSeconds, energyUsed, energyCost, filamentUsed, filamentCost, energyCost + filamentCost, thumbnailPath,
+      result.source, maxLayer, archiveId]);
+    for (const [sIdStr, grams] of Object.entries(result.perSpool)) {
+      await runQuery('INSERT INTO archive_spools (archive_id, spool_id, weight_used_g) VALUES (?, ?, ?)', [archiveId, parseInt(sIdStr, 10), grams]);
+    }
+    if (state.archiveId === archiveId) {
+      state.totalGramsDeducted = result.total;
+      state.archiveId = null;
+    }
+    console.log(`[MQTT ${pid}] Print ${name} archived with ID ${archiveId}.`);
+    broadcastArchiveUpdated(archiveId);
+    captureArchiveMedia(printer, archiveId, { name, thumbnailPath: thumbnailPath || row?.thumbnail_path }, durationSeconds).catch(() => {});
+    return true;
+  };
+
+  // The unsettled "In Progress" record for the print the printer is reporting (matched by name, and task id when known).
+  const findPendingArchive = async () => {
+    const rows = await allQuery('SELECT id, created_at, thumbnail_path, max_layer_reached, print_task_id FROM archives WHERE printer_id = ? AND status = "In Progress" AND deducted_at IS NULL AND print_name = ? ORDER BY id DESC',
+      [pid, subTaskName || 'Unknown Print']).catch(() => []);
+    const taskId = printTaskId();
+    return (rows || []).find(r => !taskId || !r.print_task_id || String(r.print_task_id) === taskId) || null;
+  };
+
   const startPrint = async () => {
     const isMidPrintRecovery = !!state.recoveredMidPrint;
     state.recoveredMidPrint = false;
@@ -836,50 +987,55 @@ const handlePrintStatus = async (printer, printData) => {
       state.staleLayerNum = state.layerNum;
       state.layerNum = 0;
     }
+    // An interrupted print that isn't resuming is settled as failed up to where it got.
+    const interrupted = state.interruptedArchiveId && state.archiveId === state.interruptedArchiveId ? snapshot() : null;
     // Reset per-print tracking before any await so concurrent messages never see the previous print.
     Object.assign(state, {
       name: subTaskName || 'Unknown Print',
       startTime: new Date(),
       predictedWeights: [], slicerFilaments: [], layerFilamentMap: null, layerCounts: null,
-      usageTable: null, filamentTrays: null,
+      usageTable: null, persistedTrays: null,
       maxLayerReached: isMidPrintRecovery ? (state.layerNum || 0) : -1, persistedMaxLayer: undefined,
       rawMappingTrays: [], validMappingTrays: [], activeSlotTrays: {}, initialAssignments: {},
-      takeoverMap: {}, runoutSpools: {}, spoolDeductedGrams: {}, slotDeductedGrams: {}, totalGramsDeducted: 0,
-      activeTrays: [], trayProgress: {}, lastTrackedProgress: 0, takeovers: [], sawRunoutStage: false,
-      lastFeedingTrayId: null, interruptedArchiveId: null, archiveId: null, thumbnailPath: null,
+      takeoverMap: {}, runoutSpools: {}, totalGramsDeducted: 0, slotDeductedGrams: {},
+      activeTrays: [], takeovers: [], sawRunoutStage: false,
+      lastFeedingTrayId: null, interruptedArchiveId: null, archiveId: null, thumbnailPath: null, _usageReady: null,
     });
     decodeMappingInto();
+    if (interrupted) {
+      settleArchive(interrupted.archiveId, 'FAILED', interrupted).catch(err => console.error(`[MQTT ${pid}] Settling interrupted print failed:`, err.message));
+    }
 
     try {
       const rows = await allQuery('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid]);
       (rows || []).forEach(r => { if (r.tray_id && r.spool_id) state.initialAssignments[r.tray_id] = r.spool_id; });
     } catch (_) {}
 
-    let existing = null;
-    if (isMidPrintRecovery) {
-      existing = await getQuery('SELECT id, created_at, thumbnail_path, max_layer_reached FROM archives WHERE printer_id = ? AND status = "In Progress" ORDER BY id DESC LIMIT 1', [pid]).catch(() => null);
-    }
-    if (existing && existing.id) {
+    const existing = isMidPrintRecovery ? await findPendingArchive() : null;
+    if (existing) {
       state.archiveId = existing.id;
       if (existing.created_at) state.startTime = new Date(String(existing.created_at).replace(' ', 'T') + 'Z');
       if (existing.thumbnail_path) state.thumbnailPath = existing.thumbnail_path;
       state.maxLayerReached = Math.max(state.maxLayerReached, existing.max_layer_reached ?? -1);
       console.log(`[MQTT ${pid}] Recovered in-progress archive record ID ${state.archiveId}`);
     } else {
-      const r = await runQuery(`INSERT INTO archives (printer_id, print_name, status, created_at) VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP)`, [pid, state.name]);
+      const r = await runQuery(`INSERT INTO archives (printer_id, print_name, status, created_at, print_task_id) VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP, ?)`,
+        [pid, state.name, printTaskId()]);
       state.archiveId = r.lastID;
       console.log(`[MQTT ${pid}] Created in-progress archive record with ID ${state.archiveId}`);
       broadcastArchiveUpdated(state.archiveId);
     }
     const archiveId = state.archiveId;
 
-    const cached = isMidPrintRecovery ? loadUsage(archiveId) : null;
+    const cached = existing ? loadUsage(archiveId) : null;
     if (cached) {
-      state.usageTable = cached;
+      state.usageTable = cached.layers ? cached : null;
       state.slicerFilaments = cached.slicer?.filaments || [];
       state.predictedWeights = cached.slicer?.weights || [];
+      state.layerFilamentMap = cached.slicer?.layerMap || null;
+      state.layerCounts = cached.slicer?.layerCounts || null;
       syncSlotTrays(pid, state);
-      state.filamentTrays = filamentTraysForTable(state);
+      persistTrays(state);
       updateLiveUsage(state);
       state._usageReady = Promise.resolve();
     } else {
@@ -895,115 +1051,42 @@ const handlePrintStatus = async (printer, printData) => {
   };
 
   const endPrint = async (newStatus) => {
-    const outcome = newStatus === 'FAILED' && Number(printData.print_error) === CANCEL_PRINT_ERROR ? 'CANCELLED' : newStatus;
-    let archiveId = state.archiveId;
-    if (!archiveId) {
-      const orphan = await getQuery('SELECT id FROM archives WHERE printer_id = ? AND status = "In Progress" ORDER BY id DESC LIMIT 1', [pid]).catch(() => null);
-      archiveId = orphan?.id;
-    }
+    const outcome = outcomeFor(newStatus);
+    if (!state.rawMappingTrays?.length && !state.activeTrays?.length) decodeMappingInto();
+    const snap = snapshot();
+    let archiveId = snap.archiveId;
+    if (!archiveId) archiveId = (await findPendingArchive())?.id;
     if (!archiveId) {
       console.log(`[MQTT ${pid}] ${outcome} with no tracked print; nothing to record.`);
       return;
     }
-    const row = await getQuery('SELECT deducted_at, created_at, max_layer_reached FROM archives WHERE id = ?', [archiveId]).catch(() => null);
-    if (!row || row.deducted_at) {
-      console.log(`[MQTT ${pid}] Print ${archiveId} already settled; skipping.`);
-      state.archiveId = null;
-      return;
-    }
-
-    if (!state.rawMappingTrays?.length && !state.activeTrays?.length) decodeMappingInto();
-    if (state._usageReady) await state._usageReady;
-    if (!state.usageTable && !(state.predictedWeights?.length)) {
-      const cached = loadUsage(archiveId);
-      if (cached) {
-        state.usageTable = cached;
-        state.slicerFilaments = cached.slicer?.filaments || [];
-        state.predictedWeights = cached.slicer?.weights || [];
-        syncSlotTrays(pid, state);
-      }
-    }
-
-    if (!state.name) state.name = subTaskName || 'Unknown Print';
-    if (!state.startTime) state.startTime = row.created_at ? new Date(String(row.created_at).replace(' ', 'T') + 'Z') : new Date();
-    if (state.startEnergy === undefined) state.startEnergy = await getPrinterEnergyUsage();
-
-    const assignMap = { ...(state.initialAssignments || {}) };
-    try {
-      const rows = await allQuery('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid]);
-      (rows || []).forEach(r => { if (r.tray_id && r.spool_id && !assignMap[r.tray_id]) assignMap[r.tray_id] = r.spool_id; });
-    } catch (_) {}
-    for (const [tId, sId] of Object.entries(state.runoutSpools || {})) if (!assignMap[tId]) assignMap[tId] = sId;
-
-    const maxLayer = Math.max(state.maxLayerReached ?? -1, row.max_layer_reached ?? -1);
-    const slotTrays = state.usageTable
-      ? (state.filamentTrays && Object.keys(state.filamentTrays).length ? state.filamentTrays : filamentTraysForTable(state))
-      : slotTraysForSlicer(state);
-    const result = settleUsage({
-      table: state.usageTable,
-      slicerWeights: state.predictedWeights,
-      outcome,
-      maxLayer,
-      progress: state.progress,
-      slotTrays,
-      takeovers: state.takeovers,
-      assignMap,
-    });
-    console.log(`[MQTT ${pid}] Settling ${outcome} print ${archiveId}: ${result.total.toFixed(2)}g from ${result.source} (layer ${maxLayer})`, result.perSpool);
-
-    const costMap = {};
-    try {
-      (await allQuery('SELECT id, cost, total_weight FROM spools')).forEach(s => {
-        costMap[s.id] = (s.cost > 0 && s.total_weight > 0) ? (s.cost / s.total_weight) : 0;
-      });
-    } catch (_) {}
-
-    let filamentCost = 0;
-    for (const [sIdStr, grams] of Object.entries(result.perSpool)) {
-      const spoolId = parseInt(sIdStr, 10);
-      filamentCost += grams * (costMap[spoolId] || 0);
-      await runQuery('UPDATE spools SET used_weight = MIN(total_weight, used_weight + ?), last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
-        [grams, state.name, spoolId]);
-      broadcastSpoolUpdated(spoolId);
-    }
-
-    const endTime = new Date();
-    const endEnergy = await getPrinterEnergyUsage();
-    const durationSeconds = Math.round((endTime - state.startTime) / 1000);
-    const energyUsed = Math.max(0, endEnergy - (state.startEnergy || 0));
-    const energyCost = energyUsed * (await getEnergyRate());
-    const filamentUsed = result.source === 'none' ? null : result.total;
-    const totalCost = energyCost + filamentCost;
-
-    await runQuery(`
-      UPDATE archives SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost = ?, filament_used_g = ?, filament_cost = ?,
-        total_cost = ?, thumbnail_path = COALESCE(?, thumbnail_path), usage_source = ?, max_layer_reached = ?, deducted_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `, [outcome, durationSeconds, energyUsed, energyCost, filamentUsed, filamentCost, totalCost, state.thumbnailPath || null,
-      result.source, maxLayer, archiveId]);
-    for (const [sIdStr, grams] of Object.entries(result.perSpool)) {
-      await runQuery('INSERT INTO archive_spools (archive_id, spool_id, weight_used_g) VALUES (?, ?, ?)', [archiveId, parseInt(sIdStr, 10), grams]);
-    }
-    state.totalGramsDeducted = result.total;
-    state.archiveId = null;
-    console.log(`[MQTT ${pid}] Print ${state.name} archived with ID ${archiveId}.`);
-    broadcastArchiveUpdated(archiveId);
-
-    const archivedState = { name: state.name, thumbnailPath: state.thumbnailPath };
-    captureArchiveMedia(printer, archiveId, archivedState, durationSeconds).catch(() => {});
+    await settleArchive(archiveId, outcome, snap.archiveId === archiveId ? snap : null, { reportedLayer: Number(printData.layer_num) });
   };
+
+  // The first message after a (re)start already says the print ended: settle what was in progress.
+  if (state.settleOnFirstPayload) {
+    state.settleOnFirstPayload = false;
+    try { await endPrint(state.status); } catch (err) { console.error(`[MQTT ${pid}] Failed to settle print:`, err.message); }
+  }
 
   if (newStatus && newStatus !== state.status) {
     console.log(`[MQTT ${pid}] Print status changed from ${state.status} to ${newStatus}`);
 
     if (newStatus === 'RUNNING' && state.status !== 'RUNNING' && state.status !== 'PAUSE') {
-      if (state.interruptedArchiveId && state.archiveId === state.interruptedArchiveId && state.name === (subTaskName || 'Unknown Print')) {
+      const taskId = printTaskId();
+      const reported = Number(printData.layer_num);
+      const isResume = state.interruptedArchiveId && state.archiveId === state.interruptedArchiveId
+        && state.name === (subTaskName || 'Unknown Print')
+        && (!taskId || !state.taskId || taskId === state.taskId)
+        && !(Number.isFinite(reported) && reported < (state.maxLayerReached ?? -1) - 1);
+      if (isResume) {
         // Brief IDLE report mid-print: carry on with the same print.
         state.interruptedArchiveId = null;
         state.status = 'RUNNING';
         console.log(`[MQTT ${pid}] Resumed print ${state.archiveId} after a brief IDLE report`);
       } else {
         await startPrint();
+        state.taskId = printTaskId();
       }
     } else if ((newStatus === 'FINISH' || newStatus === 'FAILED') && state.status !== 'FINISH' && state.status !== 'FAILED') {
       state.status = newStatus;
