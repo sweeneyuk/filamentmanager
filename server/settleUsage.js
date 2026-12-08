@@ -14,17 +14,28 @@ function trayAtLayer(slotTray, layer, takeovers) {
 }
 
 function settleUsage({ table, slicerWeights, outcome, maxLayer = -1, progress = 0, slotTrays = {}, takeovers = [], assignMap = {} }) {
-  const perSpool = {};
-  let total = 0;
-  const charge = (filamentIdx, grams, layer) => {
-    if (!(grams > 0)) return;
-    total += grams;
-    const slotTray = slotTrays[filamentIdx];
-    if (!slotTray) return;
-    const tray = layer === undefined ? slotTray : trayAtLayer(slotTray, layer, takeovers);
-    const spoolId = assignMap[tray];
-    if (spoolId === undefined || spoolId === null) return;
-    perSpool[spoolId] = (perSpool[spoolId] || 0) + grams;
+  // Sum per (filament, tray) first so a layer that nets negative (a retraction undone in the next
+  // layer) is netted against its neighbours rather than dropped.
+  const buckets = new Map(); // `${filamentIdx}|${tray}` -> { filamentIdx, tray, grams }
+  const add = (filamentIdx, grams, layer) => {
+    const slotTray = slotTrays[filamentIdx] || null;
+    const tray = slotTray && layer !== undefined ? trayAtLayer(slotTray, layer, takeovers) : slotTray;
+    const key = `${filamentIdx}|${tray}`;
+    const b = buckets.get(key) || { filamentIdx, tray, grams: 0 };
+    b.grams += grams;
+    buckets.set(key, b);
+  };
+  const finish = (source) => {
+    const perSpool = {};
+    let total = 0;
+    for (const { tray, grams } of buckets.values()) {
+      if (!(grams > 0)) continue;
+      total += grams;
+      const spoolId = tray ? assignMap[tray] : undefined;
+      if (spoolId === undefined || spoolId === null) continue;
+      perSpool[spoolId] = (perSpool[spoolId] || 0) + grams;
+    }
+    return { perSpool, source, total };
   };
 
   if (table && table.layers && table.layerCount > 0) {
@@ -32,18 +43,18 @@ function settleUsage({ table, slicerWeights, outcome, maxLayer = -1, progress = 
       ? table.layerCount - 1
       : Math.min(Math.max(0, maxLayer), table.layerCount - 1);
     for (let l = 0; l <= last; l++) {
-      for (const [f, g] of Object.entries(table.layers[l] || {})) charge(f, g, l);
+      for (const [f, g] of Object.entries(table.layers[l] || {})) add(f, g, l);
     }
-    return { perSpool, source: 'gcode', total };
+    return finish('gcode');
   }
 
   if (Array.isArray(slicerWeights) && slicerWeights.some((w) => w > 0)) {
     const factor = outcome === 'FINISH' ? 1 : Math.min(1, Math.max(0, (progress || 0) / 100));
-    slicerWeights.forEach((w, f) => charge(f, (w || 0) * factor));
-    return { perSpool, source: 'slicer', total };
+    slicerWeights.forEach((w, f) => add(f, (w || 0) * factor));
+    return finish('slicer');
   }
 
-  return { perSpool, source: 'none', total: 0 };
+  return { perSpool: {}, source: 'none', total: 0 };
 }
 
 module.exports = { settleUsage };

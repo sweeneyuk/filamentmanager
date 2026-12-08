@@ -55,3 +55,10 @@ test('filament with no assigned spool is left out of perSpool but counted in tot
   assert.deepEqual(r2(r.perSpool), { 13: 2 });
   assert.equal(r.total, 5);
 });
+
+test('a layer that nets negative (retraction carried into the next layer) is netted, not dropped', () => {
+  const t = { layers: [{ 0: -0.5 }, { 0: 3 }], totals: { 0: 2.5 }, layerCount: 2 };
+  const r = settleUsage({ ...base, table: t, outcome: 'FINISH' });
+  assert.deepEqual(r2(r.perSpool), { 13: 2.5 });
+  assert.equal(r2({ t: r.total }).t, 2.5);
+});
