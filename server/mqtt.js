@@ -358,8 +358,14 @@ const deductFilamentForTray = async (pid, state, trayId, grams, slotIdx = 0) => 
  */
 const processLayerDeductions = (pid, state, fromLayer, toLayer) => {
   if (!state.predictedWeights || state.predictedWeights.length === 0) return Promise.resolve();
+  // Never deduct layers that are not part of this plate.
+  if (state.totalLayerNum > 0) toLayer = Math.min(toLayer, state.totalLayerNum - 1);
   const runBatch = async () => {
     for (let l = fromLayer; l <= toLayer; l++) {
+      if (state.layerFilamentMap && !state.layerFilamentMap[l]) {
+        // The slicer's layer map is authoritative: a layer it doesn't list uses no filament.
+        continue;
+      }
       if (state.layerFilamentMap && state.layerFilamentMap[l]) {
         const activeFilaments = state.layerFilamentMap[l];
         for (const fIdx of activeFilaments) {
@@ -524,7 +530,16 @@ const handlePrintStatus = async (printer, printData) => {
   if (printData.lights_report && printData.lights_report.length > 0) {
     state.light = printData.lights_report[0].mode === "on";
   }
-  if (printData.layer_num !== undefined) state.layerNum = printData.layer_num;
+  if (printData.layer_num !== undefined) {
+    // At the start of a print the printer keeps reporting the previous print's final layer
+    // for a few messages. Ignore that value until the new print reports a different one.
+    if (state.staleLayerNum !== undefined && printData.layer_num === state.staleLayerNum) {
+      // stale value from the previous print; keep the reset layerNum
+    } else {
+      state.layerNum = printData.layer_num;
+      state.staleLayerNum = undefined;
+    }
+  }
   if (printData.total_layer_num !== undefined) state.totalLayerNum = printData.total_layer_num;
   if (printData.stg_cur !== undefined) {
     state.stage = PRINT_STAGES[printData.stg_cur.toString()] || `Stage ${printData.stg_cur}`;
@@ -804,6 +819,11 @@ const handlePrintStatus = async (printer, printData) => {
       const isMidPrintRecovery = !!state.recoveredMidPrint;
       state.recoveredMidPrint = false;
       state.status = 'RUNNING';
+      if (!isMidPrintRecovery) {
+        // A fresh print starts at layer 0; whatever layer_num we hold belongs to the previous print.
+        state.staleLayerNum = state.layerNum;
+        state.layerNum = 0;
+      }
       state.name = subTaskName || 'Unknown Print';
       state.startTime = new Date();
       state.startEnergy = await getPrinterEnergyUsage();

@@ -5,7 +5,7 @@ const AdmZip = require('adm-zip');
 const { db } = require('./database');
 
 // Ensure media directory exists
-const mediaDir = path.join(__dirname, 'data', 'media');
+const mediaDir = path.join(process.env.FM_DATA_DIR || path.join(__dirname, 'data'), 'media');
 if (!fs.existsSync(mediaDir)) {
   fs.mkdirSync(mediaDir, { recursive: true });
 }
