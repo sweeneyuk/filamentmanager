@@ -1,6 +1,7 @@
 export function statusPill(status) {
   if (status === 'FINISH' || status === 'COMPLETED') return { tone: 'accent', label: 'Finished' };
   if (status === 'FAILED') return { tone: 'danger', label: 'Failed' };
+  if (status === 'CANCELLED') return { tone: 'warning', label: 'Cancelled' };
   if (status === 'In Progress' || status === 'RUNNING') return { tone: 'info', label: 'In progress' };
   return { tone: 'neutral', label: status || 'Unknown' };
 }

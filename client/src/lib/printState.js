@@ -4,6 +4,7 @@ const PHASES = {
   PAUSE: { id: 'paused', label: 'Paused', active: true },
   FINISH: { id: 'finished', label: 'Finished', active: false },
   FAILED: { id: 'failed', label: 'Failed', active: false },
+  CANCELLED: { id: 'cancelled', label: 'Cancelled', active: false },
   IDLE: { id: 'idle', label: 'Idle', active: false },
 };
 

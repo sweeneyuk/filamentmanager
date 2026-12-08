@@ -23,3 +23,7 @@ test('latestTakeover ignores external tray 255', () => {
   const t1 = { fromTray: '0-0', toTray: '0-3', progress: 40 }
   assert.deepEqual(latestTakeover({ takeovers: [t1, { fromTray: '255-0', toTray: '0-1' }] }), t1)
 })
+
+test('printPhase labels a cancelled print', () => {
+  assert.deepEqual(printPhase({ status: 'CANCELLED' }), { id: 'cancelled', label: 'Cancelled', active: false });
+});

@@ -353,6 +353,7 @@ const PHASES = {
   PAUSE: { label: "Paused", tone: "warning" },
   FINISH: { label: "Finished", tone: "accent" },
   FAILED: { label: "Failed", tone: "danger" },
+  CANCELLED: { label: "Cancelled", tone: "danger" },
   IDLE: { label: "Idle", tone: "neutral" }
 };
 
@@ -544,7 +545,7 @@ function drawKey(context, action, settings, state) {
   }
   else if (action === "com.sweeneyuk.filamentmanager.eta") {
     // Time left on top, finish time underneath, so neither has to be waited for.
-    const idle = state.status === "IDLE" || state.status === "FINISH" || state.status === "FAILED";
+    const idle = state.status === "IDLE" || state.status === "FINISH" || state.status === "FAILED" || state.status === "CANCELLED";
     let left = "–";
     let doneAt = "–";
     if (!idle) {

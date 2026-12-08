@@ -3,7 +3,7 @@ import SidePanel from '../../ui/SidePanel';
 import StatusPill from '../../ui/StatusPill';
 import FilamentDot from '../../ui/FilamentDot';
 import { formatDuration } from '../../lib/format.js';
-import { mediaUrl } from '../../lib/media.js';
+import { mediaUrl, printFileUrl } from '../../lib/media.js';
 import { statusPill, aiAnalysis, printedAt } from './status';
 
 export default function DetailsPanel({ arch, token, money, onClose }) {
@@ -12,6 +12,7 @@ export default function DetailsPanel({ arch, token, money, onClose }) {
   const ai = arch ? aiAnalysis(arch.ai_analysis) : null;
   const photo = arch ? mediaUrl(arch.photo_path || arch.thumbnail_path, token) : null;
   const video = arch ? mediaUrl(arch.timelapse_path, token) : null;
+  const file = arch ? printFileUrl(arch, token) : null;
   const kwh = Number(arch?.energy_kwh) || 0;
   return (
     <SidePanel open={Boolean(arch)} title={name} onClose={onClose}>
@@ -34,10 +35,14 @@ export default function DetailsPanel({ arch, token, money, onClose }) {
               <a className="ui-btn ui-btn--ghost" href={video} download><Download size={18} aria-hidden="true" /><span className="ui-btn__text">Download timelapse</span></a>
             </figure>
           )}
+          {file && (
+            <a className="ui-btn ui-btn--ghost" href={file} download><Download size={18} aria-hidden="true" /><span className="ui-btn__text">Download print file</span></a>
+          )}
           <section>
             <h3>Filament</h3>
             <ul className="hi-details__spools">
-              {(arch.spools_used || []).length === 0 && <li className="ui-muted">None recorded</li>}
+              {arch.usage_source === 'none' && <li className="ui-muted">Usage unknown: no print file was found, so no filament was deducted</li>}
+              {arch.usage_source !== 'none' && (arch.spools_used || []).length === 0 && <li className="ui-muted">None recorded</li>}
               {(arch.spools_used || []).map((s, i) => (
                 <li key={i}>
                   <FilamentDot color={s.color} />

@@ -1,10 +1,10 @@
-import { Camera, Video, Upload, Trash2, Play, Image as ImageIcon } from 'lucide-react';
+import { Camera, Video, Upload, Trash2, Play, Download, Image as ImageIcon } from 'lucide-react';
 import Menu from '../../ui/Menu';
 import Button from '../../ui/Button';
 import StatusPill from '../../ui/StatusPill';
 import FilamentDot from '../../ui/FilamentDot';
 import { formatDuration } from '../../lib/format.js';
-import { mediaUrl } from '../../lib/media.js';
+import { mediaUrl, printFileUrl } from '../../lib/media.js';
 import { statusPill, printedAt } from './status';
 
 export default function HistoryCard({ arch, token, selected, onToggle, onOpen, onView, actions, money }) {
@@ -12,6 +12,7 @@ export default function HistoryCard({ arch, token, selected, onToggle, onOpen, o
   const pill = statusPill(arch.status);
   const thumb = mediaUrl(arch.thumbnail_path, token);
   const photo = mediaUrl(arch.photo_path || arch.thumbnail_path, token);
+  const file = printFileUrl(arch, token);
   return (
     <article className={`hi-card ${selected ? 'is-selected' : ''}`} aria-label={name}>
       <div className="hi-card__media">
@@ -23,6 +24,11 @@ export default function HistoryCard({ arch, token, selected, onToggle, onOpen, o
           {photo && <Button variant="secondary" icon={ImageIcon} label="View photo" onClick={() => onView({ kind: 'photo', src: photo, name })} />}
           {arch.timelapse_path && (
             <Button variant="secondary" icon={Play} label="Play timelapse" onClick={() => onView({ kind: 'video', src: mediaUrl(arch.timelapse_path, token), name })} />
+          )}
+          {file && (
+            <a className="ui-btn ui-btn--secondary ui-btn--icon" href={file} download aria-label="Download print file" title="Download print file">
+              <Download size={18} aria-hidden="true" />
+            </a>
           )}
         </div>
       </div>
@@ -50,7 +56,8 @@ export default function HistoryCard({ arch, token, selected, onToggle, onOpen, o
           <span>{formatDuration(arch.duration_seconds)}</span>
         </div>
         <ul className="hi-card__spools">
-          {(arch.spools_used || []).length === 0 && <li className="ui-muted">No filament recorded</li>}
+          {arch.usage_source === 'none' && <li className="ui-muted">Usage unknown</li>}
+          {arch.usage_source !== 'none' && (arch.spools_used || []).length === 0 && <li className="ui-muted">No filament recorded</li>}
           {(arch.spools_used || []).map((s, i) => (
             <li key={i}>
               <FilamentDot color={s.color} size={12} />
