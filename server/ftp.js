@@ -265,146 +265,154 @@ const extractThumbnailFrom3mf = async (printer, gcodeFile, prefix, subtaskName =
   }
 };
 
+/**
+ * Plate number from gcode_file (e.g. /data/Metadata/plate_3.gcode) or subtask_name; null if unknown.
+ */
+const detectPlateNumber = (gcodeFile, subtaskName) => {
+  const m = (gcodeFile || '').match(/(?:plate[_ ]?)(\d+)/i) || (subtaskName || '').match(/(?:plate[_ ]?)(\d+)/i);
+  return m ? parseInt(m[1], 10) : null;
+};
+
+/**
+ * Slicer weights for one plate from an opened 3MF (slice_info.config, then project_details.json, then plate JSON).
+ */
+const slicerWeightsFromZip = (zip, plateNumber = 1) => {
+  const zipEntries = zip.getEntries();
+  // Prioritize slice_info.config which contains plate configs, filament lists, and layer mappings
+  const sliceEntry = zipEntries.find(e => e.entryName === 'Metadata/slice_info.config');
+  if (sliceEntry) {
+    const contentStr = sliceEntry.getData().toString('utf8');
+    // Extract plate blocks
+    const plateRegex = /<plate>([\s\S]*?)<\/plate>/gi;
+    let pMatch;
+    const plateBlocks = [];
+    while ((pMatch = plateRegex.exec(contentStr)) !== null) {
+      const block = pMatch[1];
+      const idxMatch = block.match(/<metadata\s+key="index"\s+value="(\d+)"/i);
+      const idx = idxMatch ? parseInt(idxMatch[1], 10) : 1;
+      plateBlocks.push({ index: idx, content: block });
+    }
+
+    const selectedPlate = (plateBlocks.length > 0)
+      ? (plateBlocks.find(p => p.index === plateNumber) || plateBlocks[0])
+      : { content: contentStr };
+
+    const filaments = [];
+    const weights = [];
+    const filamentRegex = /<filament\s+([^>]+)\/>/gi;
+    let fMatch;
+    while ((fMatch = filamentRegex.exec(selectedPlate.content)) !== null) {
+      const attrs = fMatch[1];
+      const id = (attrs.match(/id="([^"]+)"/) || [])[1];
+      const used_g = parseFloat((attrs.match(/used_g="([^"]+)"/) || [])[1] || '0');
+      const color = (attrs.match(/color="([^"]+)"/) || [])[1];
+      const type = (attrs.match(/type="([^"]+)"/) || [])[1];
+      filaments.push({ id, used_g, color, type });
+      weights.push(used_g);
+    }
+
+    const lflRegex = /<layer_filament_list\s+filament_list="([^"]+)"\s+layer_ranges="([^"]+)"/gi;
+    let lMatch;
+    const rawLists = [];
+    while ((lMatch = lflRegex.exec(selectedPlate.content)) !== null) {
+      const fList = lMatch[1].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => !isNaN(x));
+      const ranges = lMatch[2].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => !isNaN(x));
+      rawLists.push({ fList, ranges });
+    }
+
+    let allFIndices = [];
+    rawLists.forEach(r => allFIndices.push(...r.fList));
+    const minIdx = allFIndices.length > 0 ? Math.min(...allFIndices) : 0;
+    const maxIdx = allFIndices.length > 0 ? Math.max(...allFIndices) : 0;
+    const is1Based = minIdx >= 1 && maxIdx === weights.length && !allFIndices.includes(0);
+
+    // Map a raw filament_list value from slice_info.config to the 0-based index in `filaments`/`weights`.
+    // In Bambu Studio, <filament id="X"> has 1-based project filament IDs, while <layer_filament_list filament_list="Y">
+    // uses 0-based project filament IDs (X - 1). When a plate uses a subset of project filaments (e.g. id="1" and id="3"),
+    // filament_list contains "0" and "2", which must map to index 0 and index 1 in `filaments`.
+    const resolveFilamentSlotIdx = (rawVal) => {
+      const byZeroBasedId = filaments.findIndex(f => f.id !== undefined && parseInt(f.id, 10) - 1 === rawVal);
+      if (byZeroBasedId !== -1) return byZeroBasedId;
+      if (is1Based) {
+        const byOneBasedId = filaments.findIndex(f => f.id !== undefined && parseInt(f.id, 10) === rawVal);
+        if (byOneBasedId !== -1) return byOneBasedId;
+        if (rawVal - 1 >= 0 && rawVal - 1 < weights.length) return rawVal - 1;
+      }
+      if (rawVal >= 0 && rawVal < weights.length) return rawVal;
+      return 0;
+    };
+
+    const layerMap = {};
+    const layerCounts = {};
+    rawLists.forEach(({ fList, ranges }) => {
+      const normalizedFList = fList.map(resolveFilamentSlotIdx);
+      for (let i = 0; i < ranges.length; i += 2) {
+        const start = ranges[i];
+        const end = ranges[i + 1] !== undefined ? ranges[i + 1] : start;
+        for (let l = start; l <= end; l++) {
+          layerMap[l] = normalizedFList;
+          normalizedFList.forEach(fIdx => {
+            layerCounts[fIdx] = (layerCounts[fIdx] || 0) + 1;
+          });
+        }
+      }
+    });
+
+
+    if (weights.length > 0) {
+      return { weights, filaments, layerMap, layerCounts };
+    }
+
+    // Fallback to total weight metadata within plate
+    const weightMatch = selectedPlate.content.match(/<metadata\s+key="weight"\s+value="([\d\.\,\s]+)"/i);
+    if (weightMatch && weightMatch[1]) {
+      return { weights: [parseFloat(weightMatch[1])], filaments: null, layerMap: null, layerCounts: null };
+    }
+  }
+
+  // Secondary fallback: project_details.json
+  const detailsEntry = zipEntries.find(e => e.entryName === 'Metadata/project_details.json');
+  if (detailsEntry) {
+    const contentStr = detailsEntry.getData().toString('utf8');
+    try {
+      const data = JSON.parse(contentStr);
+      if (data.plate_summary && data.plate_summary.length > 0) {
+        const plateObj = data.plate_summary.find(p => p.index === plateNumber) || data.plate_summary[0];
+        const w = plateObj?.filament_weight || [];
+        if (w.length > 0) return { weights: Array.isArray(w) ? w : [w], filaments: null, layerMap: null, layerCounts: null };
+      }
+      if (data.filament_weight) {
+        const w = Array.isArray(data.filament_weight) ? data.filament_weight : [data.filament_weight];
+        return { weights: w, filaments: null, layerMap: null, layerCounts: null };
+      }
+    } catch (_) {}
+  }
+
+  // Tertiary fallback: plate JSON file (e.g. Metadata/plate_1.json)
+  const plateJsonEntry = zipEntries.find(e => e.entryName === `Metadata/plate_${plateNumber}.json` || e.entryName === 'Metadata/plate_1.json');
+  if (plateJsonEntry) {
+    try {
+      const pData = JSON.parse(plateJsonEntry.getData().toString('utf8'));
+      if (pData.filament_weight) {
+        const w = Array.isArray(pData.filament_weight) ? pData.filament_weight : [pData.filament_weight];
+        return { weights: w, filaments: null, layerMap: null, layerCounts: null };
+      }
+    } catch (_) {}
+  }
+  return null;
+};
+
 const extractWeightsFrom3mf = async (client, remoteFile, subtaskName = null, gcodeFile = null) => {
   const localTemp = path.join(mediaDir, `temp_${Date.now()}_print.3mf`);
+  let result = null;
   try {
     await client.downloadTo(localTemp, remoteFile);
-    const zip = new AdmZip(localTemp);
-    const zipEntries = zip.getEntries();
-
-    // Detect plate number: check gcode_file path first (e.g. /data/Metadata/plate_3.gcode), then subtask_name
-    const plateMatch = (gcodeFile || '').match(/(?:plate[_ ]?)(\d+)/i) || (subtaskName || '').match(/(?:plate[_ ]?)(\d+)/i);
-    const plateNumber = plateMatch ? parseInt(plateMatch[1], 10) : 1;
-
-    // Prioritize slice_info.config which contains plate configs, filament lists, and layer mappings
-    const sliceEntry = zipEntries.find(e => e.entryName === 'Metadata/slice_info.config');
-    if (sliceEntry) {
-      const contentStr = sliceEntry.getData().toString('utf8');
-      // Extract plate blocks
-      const plateRegex = /<plate>([\s\S]*?)<\/plate>/gi;
-      let pMatch;
-      const plateBlocks = [];
-      while ((pMatch = plateRegex.exec(contentStr)) !== null) {
-        const block = pMatch[1];
-        const idxMatch = block.match(/<metadata\s+key="index"\s+value="(\d+)"/i);
-        const idx = idxMatch ? parseInt(idxMatch[1], 10) : 1;
-        plateBlocks.push({ index: idx, content: block });
-      }
-
-      const selectedPlate = (plateBlocks.length > 0)
-        ? (plateBlocks.find(p => p.index === plateNumber) || plateBlocks[0])
-        : { content: contentStr };
-
-      const filaments = [];
-      const weights = [];
-      const filamentRegex = /<filament\s+([^>]+)\/>/gi;
-      let fMatch;
-      while ((fMatch = filamentRegex.exec(selectedPlate.content)) !== null) {
-        const attrs = fMatch[1];
-        const id = (attrs.match(/id="([^"]+)"/) || [])[1];
-        const used_g = parseFloat((attrs.match(/used_g="([^"]+)"/) || [])[1] || '0');
-        const color = (attrs.match(/color="([^"]+)"/) || [])[1];
-        const type = (attrs.match(/type="([^"]+)"/) || [])[1];
-        filaments.push({ id, used_g, color, type });
-        weights.push(used_g);
-      }
-
-      const lflRegex = /<layer_filament_list\s+filament_list="([^"]+)"\s+layer_ranges="([^"]+)"/gi;
-      let lMatch;
-      const rawLists = [];
-      while ((lMatch = lflRegex.exec(selectedPlate.content)) !== null) {
-        const fList = lMatch[1].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => !isNaN(x));
-        const ranges = lMatch[2].trim().split(/\s+/).map(x => parseInt(x, 10)).filter(x => !isNaN(x));
-        rawLists.push({ fList, ranges });
-      }
-
-      let allFIndices = [];
-      rawLists.forEach(r => allFIndices.push(...r.fList));
-      const minIdx = allFIndices.length > 0 ? Math.min(...allFIndices) : 0;
-      const maxIdx = allFIndices.length > 0 ? Math.max(...allFIndices) : 0;
-      const is1Based = minIdx >= 1 && maxIdx === weights.length && !allFIndices.includes(0);
-
-      // Map a raw filament_list value from slice_info.config to the 0-based index in `filaments`/`weights`.
-      // In Bambu Studio, <filament id="X"> has 1-based project filament IDs, while <layer_filament_list filament_list="Y">
-      // uses 0-based project filament IDs (X - 1). When a plate uses a subset of project filaments (e.g. id="1" and id="3"),
-      // filament_list contains "0" and "2", which must map to index 0 and index 1 in `filaments`.
-      const resolveFilamentSlotIdx = (rawVal) => {
-        const byZeroBasedId = filaments.findIndex(f => f.id !== undefined && parseInt(f.id, 10) - 1 === rawVal);
-        if (byZeroBasedId !== -1) return byZeroBasedId;
-        if (is1Based) {
-          const byOneBasedId = filaments.findIndex(f => f.id !== undefined && parseInt(f.id, 10) === rawVal);
-          if (byOneBasedId !== -1) return byOneBasedId;
-          if (rawVal - 1 >= 0 && rawVal - 1 < weights.length) return rawVal - 1;
-        }
-        if (rawVal >= 0 && rawVal < weights.length) return rawVal;
-        return 0;
-      };
-
-      const layerMap = {};
-      const layerCounts = {};
-      rawLists.forEach(({ fList, ranges }) => {
-        const normalizedFList = fList.map(resolveFilamentSlotIdx);
-        for (let i = 0; i < ranges.length; i += 2) {
-          const start = ranges[i];
-          const end = ranges[i + 1] !== undefined ? ranges[i + 1] : start;
-          for (let l = start; l <= end; l++) {
-            layerMap[l] = normalizedFList;
-            normalizedFList.forEach(fIdx => {
-              layerCounts[fIdx] = (layerCounts[fIdx] || 0) + 1;
-            });
-          }
-        }
-      });
-
-      if (fs.existsSync(localTemp)) fs.unlinkSync(localTemp);
-
-      if (weights.length > 0) {
-        return { weights, filaments, layerMap, layerCounts };
-      }
-
-      // Fallback to total weight metadata within plate
-      const weightMatch = selectedPlate.content.match(/<metadata\s+key="weight"\s+value="([\d\.\,\s]+)"/i);
-      if (weightMatch && weightMatch[1]) {
-        return { weights: [parseFloat(weightMatch[1])], filaments: null, layerMap: null, layerCounts: null };
-      }
-    }
-
-    // Secondary fallback: project_details.json
-    const detailsEntry = zipEntries.find(e => e.entryName === 'Metadata/project_details.json');
-    if (detailsEntry) {
-      const contentStr = detailsEntry.getData().toString('utf8');
-      if (fs.existsSync(localTemp)) fs.unlinkSync(localTemp);
-      try {
-        const data = JSON.parse(contentStr);
-        if (data.plate_summary && data.plate_summary.length > 0) {
-          const plateObj = data.plate_summary.find(p => p.index === plateNumber) || data.plate_summary[0];
-          const w = plateObj?.filament_weight || [];
-          if (w.length > 0) return { weights: Array.isArray(w) ? w : [w], filaments: null, layerMap: null, layerCounts: null };
-        }
-        if (data.filament_weight) {
-          const w = Array.isArray(data.filament_weight) ? data.filament_weight : [data.filament_weight];
-          return { weights: w, filaments: null, layerMap: null, layerCounts: null };
-        }
-      } catch (_) {}
-    }
-
-    // Tertiary fallback: plate JSON file (e.g. Metadata/plate_1.json)
-    const plateJsonEntry = zipEntries.find(e => e.entryName === `Metadata/plate_${plateNumber}.json` || e.entryName === 'Metadata/plate_1.json');
-    if (plateJsonEntry) {
-      try {
-        const pData = JSON.parse(plateJsonEntry.getData().toString('utf8'));
-        if (pData.filament_weight) {
-          const w = Array.isArray(pData.filament_weight) ? pData.filament_weight : [pData.filament_weight];
-          if (fs.existsSync(localTemp)) fs.unlinkSync(localTemp);
-          return { weights: w, filaments: null, layerMap: null, layerCounts: null };
-        }
-      } catch (_) {}
-    }
+    result = slicerWeightsFromZip(new AdmZip(localTemp), detectPlateNumber(gcodeFile, subtaskName) || 1);
   } catch (err) {
     console.error(`Failed to extract weights from 3mf at ${remoteFile}:`, err.message);
   }
   if (fs.existsSync(localTemp)) fs.unlinkSync(localTemp);
-  return null;
+  return result;
 };
 
 const extractWeightsFromGcode = async (client, remoteFile) => {
@@ -465,6 +473,9 @@ const getPredictedWeights = async (printer, gcodeFile, subtaskName) => {
 
 module.exports = {
   connectFtp,
+  findRemotePrintFile,
+  detectPlateNumber,
+  slicerWeightsFromZip,
   getPredictedWeights,
   extractThumbnailFrom3mf,
   downloadLatestTimelapse
