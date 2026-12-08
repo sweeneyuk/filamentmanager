@@ -4,6 +4,11 @@ const { getPrinterEnergyUsage, getEnergyRate } = require('./ha');
 const { getBambuVariantId } = require('./bambuCatalog');
 const { createAmsSync } = require('./amsSync');
 const { broadcastArchiveUpdated, broadcastSpoolUpdated } = require('./broadcast');
+const fs = require('fs');
+const path = require('path');
+const { savePrintFile, loadUsage } = require('./printFile');
+const { settleUsage } = require('./settleUsage');
+const { usageUpTo } = require('./gcodeUsage');
 
 const clients = {}; // printer_id -> mqtt client
 const amsDataMap = {}; // printer_id -> ams data
@@ -33,7 +38,8 @@ const IDLE_STATE = () => ({
   spoolDeductedGrams: {},
   slotDeductedGrams: {},
   totalGramsDeducted: 0,
-  lastDeductedLayer: 0,
+  maxLayerReached: -1,
+  usageTable: null,
   activeTrays: [],
   trayProgress: {},
   lastTrackedProgress: 0,
@@ -266,155 +272,148 @@ const syncSlotTrays = (pid, state) => {
   }
 };
 
+const CANCEL_PRINT_ERROR = 50348044; // Bambu: "print task was cancelled" (0x0300400C)
+const FILE_RETRY_MS = () => parseInt(process.env.FM_FILE_RETRY_MS || '15000', 10);
+
 /**
- * Deduct a given weight (grams) from the spool assigned to trayId.
- * If the spool runs out (or is already depleted), any overflow is routed to the takeover tray.
+ * AMS tray for a project filament index (0-based) from the G-code usage table.
  */
-const deductFilamentForTray = async (pid, state, trayId, grams, slotIdx = 0) => {
-  if (!grams || grams <= 0 || !trayId) return;
+const trayForProjectFilament = (state, f) => {
+  const i = (state.slicerFilaments || []).findIndex(x => x && x.id !== undefined && parseInt(x.id, 10) - 1 === Number(f));
+  if (i !== -1 && state.activeSlotTrays?.[i]) return state.activeSlotTrays[i];
+  if (state.rawMappingTrays?.[f]) return state.rawMappingTrays[f];
+  if (state.validMappingTrays?.length === 1) return state.validMappingTrays[0];
+  return state.activeTrays?.[0] || state.currentTrayId || null;
+};
 
-  try {
-    let row = await getQuery(
-      'SELECT aa.spool_id, s.total_weight, s.used_weight FROM ams_assignments aa LEFT JOIN spools s ON aa.spool_id = s.id WHERE aa.printer_id = ? AND aa.tray_id = ?',
-      [pid, trayId]
-    );
-
-    // Fallback to initialAssignments / runoutSpools if the tray was unassigned mid-print
-    if ((!row || !row.spool_id) && (state.initialAssignments?.[trayId] || state.runoutSpools?.[trayId])) {
-      const fallbackSpoolId = state.initialAssignments?.[trayId] || state.runoutSpools?.[trayId];
-      const sRow = await getQuery('SELECT id as spool_id, total_weight, used_weight FROM spools WHERE id = ?', [fallbackSpoolId]);
-      if (sRow) row = sRow;
-    }
-
-    if (row && row.spool_id) {
-      const spoolId = row.spool_id;
-      if (!state.initialAssignments) state.initialAssignments = {};
-      state.initialAssignments[trayId] = spoolId;
-
-      const totalWeight = row.total_weight || 0;
-      const currentUsed = row.used_weight || 0;
-      const remaining = Math.max(0, totalWeight - currentUsed);
-
-      // If this spool was marked as run out or has 0g remaining, route to takeover tray if available
-      if (state.runoutSpools?.[trayId] === spoolId || remaining <= 0.001) {
-        let takeoverTray = Object.keys(state.takeoverMap || {}).find(t => state.takeoverMap[t] === trayId);
-        if (!takeoverTray && state.currentTrayId && state.currentTrayId !== trayId && !state.currentTrayId.includes('255')) {
-          takeoverTray = state.currentTrayId;
-        }
-        if (takeoverTray && takeoverTray !== trayId) {
-          console.log(`[MQTT ${pid}] Spool ${spoolId} in ${trayId} depleted; routing ${grams.toFixed(2)}g to takeover tray ${takeoverTray}`);
-          return await deductFilamentForTray(pid, state, takeoverTray, grams, slotIdx);
-        }
-        if (remaining <= 0.001) {
-          console.log(`[MQTT ${pid}] Spool ${spoolId} in ${trayId} depleted and no takeover tray active; skipping deduction.`);
-          return;
-        }
-      }
-
-      // Cap deduction if spool runs out on this layer
-      let actualDeduct = grams;
-      let overflow = 0;
-      if (remaining > 0 && grams > remaining) {
-        actualDeduct = remaining;
-        overflow = grams - remaining;
-        if (!state.runoutSpools) state.runoutSpools = {};
-        state.runoutSpools[trayId] = spoolId;
-        console.log(`[MQTT ${pid}] Spool ${spoolId} in ${trayId} reached 0g during layer; overflow of ${overflow.toFixed(2)}g will route to takeover roll`);
-      }
-
-      await runQuery(
-        'UPDATE spools SET used_weight = used_weight + ?, last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
-        [actualDeduct, state.name, spoolId]
-      );
-
-      if (!state.spoolDeductedGrams) state.spoolDeductedGrams = {};
-      state.spoolDeductedGrams[spoolId] = (state.spoolDeductedGrams[spoolId] || 0) + actualDeduct;
-      state.totalGramsDeducted = (state.totalGramsDeducted || 0) + actualDeduct;
-      if (slotIdx !== undefined && slotIdx !== null) {
-        if (!state.slotDeductedGrams) state.slotDeductedGrams = {};
-        state.slotDeductedGrams[slotIdx] = (state.slotDeductedGrams[slotIdx] || 0) + actualDeduct;
-      }
-
-      broadcastSpoolUpdated(spoolId);
-
-      // Route any overflow to the takeover roll
-      if (overflow > 0) {
-        let takeoverTray = Object.keys(state.takeoverMap || {}).find(t => state.takeoverMap[t] === trayId);
-        if (!takeoverTray && state.currentTrayId && state.currentTrayId !== trayId && !state.currentTrayId.includes('255')) {
-          takeoverTray = state.currentTrayId;
-        }
-        if (takeoverTray && takeoverTray !== trayId) {
-          await deductFilamentForTray(pid, state, takeoverTray, overflow, slotIdx);
-        }
-      }
-    }
-  } catch (err) {
-    console.error(`[MQTT ${pid}] Error deducting filament for tray ${trayId}:`, err.message);
+const filamentTraysForTable = (state) => {
+  const out = {};
+  for (const f of Object.keys(state.usageTable?.totals || {})) {
+    const tray = trayForProjectFilament(state, f);
+    if (tray) out[f] = tray;
   }
+  return out;
+};
+
+const slotTraysForSlicer = (state) => {
+  const out = {};
+  (state.predictedWeights || []).forEach((_, i) => {
+    const tray = state.activeSlotTrays?.[i] || state.activeTrays?.[i] || (i === 0 ? state.currentTrayId : null);
+    if (tray) out[i] = tray;
+  });
+  return out;
 };
 
 /**
- * Deduct filament layer-by-layer from fromLayer to toLayer, serialized per printer state.
+ * Live grams for display (Print Status, Stream Deck). Never writes to spools.
  */
-const processLayerDeductions = (pid, state, fromLayer, toLayer) => {
-  if (!state.predictedWeights || state.predictedWeights.length === 0) return Promise.resolve();
-  // Never deduct layers that are not part of this plate.
-  if (state.totalLayerNum > 0) toLayer = Math.min(toLayer, state.totalLayerNum - 1);
-  const runBatch = async () => {
-    for (let l = fromLayer; l <= toLayer; l++) {
-      if (state.layerFilamentMap && !state.layerFilamentMap[l]) {
-        // The slicer's layer map is authoritative: a layer it doesn't list uses no filament.
-        continue;
+const updateLiveUsage = (state) => {
+  let total = 0;
+  if (state.usageTable) {
+    const used = (state.maxLayerReached ?? -1) >= 0 ? usageUpTo(state.usageTable, state.maxLayerReached) : {};
+    state.slotDeductedGrams = used;
+    total = Object.values(used).reduce((a, b) => a + b, 0);
+  } else if (state.predictedWeights?.length) {
+    const sum = state.predictedWeights.reduce((a, b) => a + (b || 0), 0);
+    total = sum * Math.min(1, Math.max(0, (state.progress || 0) / 100));
+  }
+  state.totalGramsDeducted = total;
+};
+
+const writeThumbnail = (buffer) => {
+  const dir = path.join(process.env.FM_DATA_DIR || path.join(__dirname, 'data'), 'media');
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const name = `${Date.now()}_thumbnail.png`;
+  fs.writeFileSync(path.join(dir, name), buffer);
+  return `/media/${name}`;
+};
+
+/**
+ * Save the print file and load its usage table. Retries while the printer is still writing it.
+ * Resolves when usage is loaded or attempts are exhausted.
+ */
+const loadPrintUsage = async (printer, state, printData, archiveId) => {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (state.archiveId !== archiveId) return; // a different print has started
+    const res = await savePrintFile(printer, { gcodeFile: printData.gcode_file, subtaskName: printData.subtask_name, archiveId });
+    if (state.archiveId !== archiveId) return;
+    if (res.filePath) {
+      state.usageTable = res.table;
+      state.predictedWeights = res.slicer?.weights || [];
+      state.slicerFilaments = res.slicer?.filaments || [];
+      state.layerFilamentMap = res.slicer?.layerMap || null;
+      state.layerCounts = res.slicer?.layerCounts || null;
+      state.activeGcodeFile = res.filePath;
+      syncSlotTrays(printer.id, state);
+      if (state.usageTable) state.filamentTrays = filamentTraysForTable(state);
+      if (res.thumbnailBuffer && !state.thumbnailPath) {
+        try {
+          state.thumbnailPath = writeThumbnail(res.thumbnailBuffer);
+          await runQuery('UPDATE archives SET thumbnail_path = ? WHERE id = ?', [state.thumbnailPath, archiveId]);
+          broadcastArchiveUpdated(archiveId);
+        } catch (e) { console.log(`[MQTT ${printer.id}] Thumbnail save failed:`, e.message); }
       }
-      if (state.layerFilamentMap && state.layerFilamentMap[l]) {
-        const activeFilaments = state.layerFilamentMap[l];
-        for (const fIdx of activeFilaments) {
-          const filamentWeight = state.predictedWeights[fIdx] || 0;
-          const count = (state.layerCounts && state.layerCounts[fIdx]) || 1;
-          const layerGrams = count > 0 ? (filamentWeight / count) : 0;
-          if (layerGrams > 0) {
-            const targetTray = state.activeSlotTrays?.[fIdx] || state.activeTrays?.[fIdx] || state.currentTrayId;
-            if (targetTray) {
-              await deductFilamentForTray(pid, state, targetTray, layerGrams, fIdx);
+      updateLiveUsage(state);
+      console.log(`[MQTT ${printer.id}] Print usage loaded from ${state.usageTable ? 'G-code' : 'slicer weights'}`);
+      return;
+    }
+    if (attempt < 3) {
+      console.log(`[MQTT ${printer.id}] Print file not found (attempt ${attempt}), retrying...`);
+      await new Promise(r => setTimeout(r, attempt * FILE_RETRY_MS()));
+    }
+  }
+  console.log(`[MQTT ${printer.id}] No print file found; filament usage will be unknown for this print.`);
+};
+
+const captureArchiveMedia = async (printer, archiveId, archivedState, durationSeconds) => {
+  let rtspSuccessPath = null;
+  try {
+    const { captureCameraSnapshot } = require('./camera');
+    rtspSuccessPath = await captureCameraSnapshot(printer, archiveId);
+    if (rtspSuccessPath) {
+      db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [rtspSuccessPath, archiveId]);
+      const path = require('path');
+      const absolutePhotoPath = path.join(__dirname, 'data', rtspSuccessPath.replace(/^\//, ''));
+      const absoluteThumbPath = archivedState.thumbnailPath ? path.join(__dirname, 'data', archivedState.thumbnailPath.replace(/^\//, '')) : null;
+      const { analyzePrint } = require('./ai');
+      const aiResult = await analyzePrint(absolutePhotoPath, absoluteThumbPath, archivedState.name, durationSeconds);
+      if (aiResult) {
+        db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), archiveId]);
+      }
+      broadcastArchiveUpdated(archiveId);
+    }
+  } catch (camErr) {}
+
+  setTimeout(async () => {
+    try {
+      const { downloadLatestTimelapse } = require('./ftp');
+      const paths = await downloadLatestTimelapse(printer, archivedState.name, archiveId);
+      
+      if (paths.timelapsePath) {
+        db.run('UPDATE archives SET timelapse_path = ? WHERE id = ?', [paths.timelapsePath, archiveId]);
+        
+        if (!rtspSuccessPath && paths.localPath) {
+          const { extractFrameFromMp4 } = require('./camera');
+          const path = require('path');
+          const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${archiveId}_photo.jpg`);
+          const mp4Extracted = await extractFrameFromMp4(paths.localPath, fallbackPhotoPath);
+          
+          if (mp4Extracted) {
+            const relativePhotoPath = `/media/${archiveId}_photo.jpg`;
+            db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [relativePhotoPath, archiveId]);
+            
+            const absoluteThumbPath = archivedState.thumbnailPath ? path.join(__dirname, 'data', archivedState.thumbnailPath.replace(/^\//, '')) : null;
+            const { analyzePrint } = require('./ai');
+            const aiResult = await analyzePrint(mp4Extracted, absoluteThumbPath, archivedState.name, durationSeconds);
+            if (aiResult) {
+              db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), archiveId]);
             }
           }
         }
-      } else if (state.predictedWeights.length === 1) {
-        // Single filament print fallback: distribute total print weight evenly across total layers
-        const totalWeight = state.predictedWeights[0];
-        const totalLayers = Math.max(1, state.totalLayerNum || 100);
-        const layerGrams = totalWeight / totalLayers;
-        if (layerGrams > 0) {
-          const targetTray = state.activeSlotTrays?.[0] || state.activeTrays?.[0] || state.currentTrayId;
-          if (targetTray) {
-            await deductFilamentForTray(pid, state, targetTray, layerGrams, 0);
-          }
-        }
-      } else {
-        // Multi-colour print without layer map:
-        // Attribute layer consumption to the tray currently printing (state.currentTrayId)
-        const targetTray = state.currentTrayId || state.activeTrays?.[0];
-        let fIdx = 0;
-        if (state.activeSlotTrays) {
-          const foundSlot = Object.keys(state.activeSlotTrays).find(slot => state.activeSlotTrays[slot] === targetTray);
-          if (foundSlot !== undefined) fIdx = parseInt(foundSlot, 10);
-        } else if (state.activeTrays) {
-          const idx = state.activeTrays.indexOf(targetTray);
-          if (idx !== -1) fIdx = idx;
-        }
-        const filamentWeight = state.predictedWeights[fIdx] || (state.predictedWeights[0] || 0);
-        const totalLayers = Math.max(1, state.totalLayerNum || 100);
-        const layerGrams = totalLayers > 0 ? (filamentWeight / totalLayers) : 0;
-        if (layerGrams > 0 && targetTray) {
-          await deductFilamentForTray(pid, state, targetTray, layerGrams, fIdx);
-        }
+        broadcastArchiveUpdated(archiveId);
       }
-    }
-  };
-  state._deductionChain = (state._deductionChain || Promise.resolve()).then(runBatch).catch(err => {
-    console.error(`[MQTT ${pid}] Layer deduction chain error:`, err.message);
-  });
-  return state._deductionChain;
+    } catch (e) {}
+  }, 60000);
 };
 
 const handlePrintStatus = async (printer, printData) => {
@@ -743,6 +742,7 @@ const handlePrintStatus = async (printer, printData) => {
           state.takeovers.push({
             fromTray: previousFeedingTrayId,
             toTray: state.currentTrayId,
+            layer: state.layerNum || 0,
             progress: state.progress || 0,
             timestamp: new Date().toISOString()
           });
@@ -797,517 +797,235 @@ const handlePrintStatus = async (printer, printData) => {
     }
   }
 
-  // --- Real-time Layer-by-Layer Filament Deduction ---
-  if (state.status === 'RUNNING' && state.layerNum !== undefined && state.layerNum > 0) {
-    if (state.lastDeductedLayer === undefined) {
-      state.lastDeductedLayer = 0;
-    }
-    if (state.predictedWeights && state.predictedWeights.length > 0) {
-      const targetCompletedLayer = state.layerNum - 1;
-      if (targetCompletedLayer >= state.lastDeductedLayer) {
-        const fromL = state.lastDeductedLayer;
-        state.lastDeductedLayer = targetCompletedLayer + 1;
-        processLayerDeductions(pid, state, fromL, targetCompletedLayer);
+  // --- Layer tracking (display only; spools are deducted once when the print ends) ---
+  if ((state.status === 'RUNNING' || state.status === 'PAUSE') && Number.isFinite(state.layerNum)) {
+    if (state.layerNum > (state.maxLayerReached ?? -1)) {
+      state.maxLayerReached = state.layerNum;
+      if (state.archiveId && state.maxLayerReached - (state.persistedMaxLayer ?? -100) >= 5) {
+        state.persistedMaxLayer = state.maxLayerReached;
+        runQuery('UPDATE archives SET max_layer_reached = ? WHERE id = ?', [state.maxLayerReached, state.archiveId]).catch(() => {});
       }
     }
+    updateLiveUsage(state);
   }
+
+  const decodeMappingInto = () => {
+    const runMapping = printData.mapping || printData.ams_mapping;
+    if (runMapping && Array.isArray(runMapping)) {
+      const rawDecoded = runMapping.map(m => decodeTrayId(m, activeExtruder));
+      const validTrays = rawDecoded.filter(Boolean);
+      state.rawMappingTrays = rawDecoded;
+      if (validTrays.length > 0) {
+        state.validMappingTrays = validTrays;
+        state.activeTrays = [...validTrays];
+        syncSlotTrays(pid, state);
+      }
+    } else if (printData.vt_tray && printData.vt_tray.id !== 255) {
+      state.activeTrays = [`0-${printData.vt_tray.id}`];
+      if (!state.activeSlotTrays) state.activeSlotTrays = {};
+      state.activeSlotTrays[0] = state.activeTrays[0];
+    }
+  };
+
+  const startPrint = async () => {
+    const isMidPrintRecovery = !!state.recoveredMidPrint;
+    state.recoveredMidPrint = false;
+    state.status = 'RUNNING';
+    if (!isMidPrintRecovery) {
+      // A fresh print starts at layer 0; whatever layer_num we hold belongs to the previous print.
+      state.staleLayerNum = state.layerNum;
+      state.layerNum = 0;
+    }
+    // Reset per-print tracking before any await so concurrent messages never see the previous print.
+    Object.assign(state, {
+      name: subTaskName || 'Unknown Print',
+      startTime: new Date(),
+      predictedWeights: [], slicerFilaments: [], layerFilamentMap: null, layerCounts: null,
+      usageTable: null, filamentTrays: null,
+      maxLayerReached: isMidPrintRecovery ? (state.layerNum || 0) : -1, persistedMaxLayer: undefined,
+      rawMappingTrays: [], validMappingTrays: [], activeSlotTrays: {}, initialAssignments: {},
+      takeoverMap: {}, runoutSpools: {}, spoolDeductedGrams: {}, slotDeductedGrams: {}, totalGramsDeducted: 0,
+      activeTrays: [], trayProgress: {}, lastTrackedProgress: 0, takeovers: [], sawRunoutStage: false,
+      lastFeedingTrayId: null, interruptedArchiveId: null, archiveId: null, thumbnailPath: null,
+    });
+    decodeMappingInto();
+
+    try {
+      const rows = await allQuery('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid]);
+      (rows || []).forEach(r => { if (r.tray_id && r.spool_id) state.initialAssignments[r.tray_id] = r.spool_id; });
+    } catch (_) {}
+
+    let existing = null;
+    if (isMidPrintRecovery) {
+      existing = await getQuery('SELECT id, created_at, thumbnail_path, max_layer_reached FROM archives WHERE printer_id = ? AND status = "In Progress" ORDER BY id DESC LIMIT 1', [pid]).catch(() => null);
+    }
+    if (existing && existing.id) {
+      state.archiveId = existing.id;
+      if (existing.created_at) state.startTime = new Date(String(existing.created_at).replace(' ', 'T') + 'Z');
+      if (existing.thumbnail_path) state.thumbnailPath = existing.thumbnail_path;
+      state.maxLayerReached = Math.max(state.maxLayerReached, existing.max_layer_reached ?? -1);
+      console.log(`[MQTT ${pid}] Recovered in-progress archive record ID ${state.archiveId}`);
+    } else {
+      const r = await runQuery(`INSERT INTO archives (printer_id, print_name, status, created_at) VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP)`, [pid, state.name]);
+      state.archiveId = r.lastID;
+      console.log(`[MQTT ${pid}] Created in-progress archive record with ID ${state.archiveId}`);
+      broadcastArchiveUpdated(state.archiveId);
+    }
+    const archiveId = state.archiveId;
+
+    const cached = isMidPrintRecovery ? loadUsage(archiveId) : null;
+    if (cached) {
+      state.usageTable = cached;
+      state.slicerFilaments = cached.slicer?.filaments || [];
+      state.predictedWeights = cached.slicer?.weights || [];
+      syncSlotTrays(pid, state);
+      state.filamentTrays = filamentTraysForTable(state);
+      updateLiveUsage(state);
+      state._usageReady = Promise.resolve();
+    } else {
+      state._usageReady = loadPrintUsage(printer, state, printData, archiveId).catch(err => {
+        console.error(`[MQTT ${pid}] Loading print usage failed:`, err.message);
+      });
+    }
+
+    state.startEnergy = await getPrinterEnergyUsage();
+    state.currentEnergy = 0;
+    state.currentEnergyCost = 0;
+    try { state.energyRate = await getEnergyRate(); } catch (e) { state.energyRate = 0; }
+  };
+
+  const endPrint = async (newStatus) => {
+    const outcome = newStatus === 'FAILED' && Number(printData.print_error) === CANCEL_PRINT_ERROR ? 'CANCELLED' : newStatus;
+    let archiveId = state.archiveId;
+    if (!archiveId) {
+      const orphan = await getQuery('SELECT id FROM archives WHERE printer_id = ? AND status = "In Progress" ORDER BY id DESC LIMIT 1', [pid]).catch(() => null);
+      archiveId = orphan?.id;
+    }
+    if (!archiveId) {
+      console.log(`[MQTT ${pid}] ${outcome} with no tracked print; nothing to record.`);
+      return;
+    }
+    const row = await getQuery('SELECT deducted_at, created_at, max_layer_reached FROM archives WHERE id = ?', [archiveId]).catch(() => null);
+    if (!row || row.deducted_at) {
+      console.log(`[MQTT ${pid}] Print ${archiveId} already settled; skipping.`);
+      state.archiveId = null;
+      return;
+    }
+
+    if (!state.rawMappingTrays?.length && !state.activeTrays?.length) decodeMappingInto();
+    if (state._usageReady) await state._usageReady;
+    if (!state.usageTable && !(state.predictedWeights?.length)) {
+      const cached = loadUsage(archiveId);
+      if (cached) {
+        state.usageTable = cached;
+        state.slicerFilaments = cached.slicer?.filaments || [];
+        state.predictedWeights = cached.slicer?.weights || [];
+        syncSlotTrays(pid, state);
+      }
+    }
+
+    if (!state.name) state.name = subTaskName || 'Unknown Print';
+    if (!state.startTime) state.startTime = row.created_at ? new Date(String(row.created_at).replace(' ', 'T') + 'Z') : new Date();
+    if (state.startEnergy === undefined) state.startEnergy = await getPrinterEnergyUsage();
+
+    const assignMap = { ...(state.initialAssignments || {}) };
+    try {
+      const rows = await allQuery('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid]);
+      (rows || []).forEach(r => { if (r.tray_id && r.spool_id && !assignMap[r.tray_id]) assignMap[r.tray_id] = r.spool_id; });
+    } catch (_) {}
+    for (const [tId, sId] of Object.entries(state.runoutSpools || {})) if (!assignMap[tId]) assignMap[tId] = sId;
+
+    const maxLayer = Math.max(state.maxLayerReached ?? -1, row.max_layer_reached ?? -1);
+    const slotTrays = state.usageTable
+      ? (state.filamentTrays && Object.keys(state.filamentTrays).length ? state.filamentTrays : filamentTraysForTable(state))
+      : slotTraysForSlicer(state);
+    const result = settleUsage({
+      table: state.usageTable,
+      slicerWeights: state.predictedWeights,
+      outcome,
+      maxLayer,
+      progress: state.progress,
+      slotTrays,
+      takeovers: state.takeovers,
+      assignMap,
+    });
+    console.log(`[MQTT ${pid}] Settling ${outcome} print ${archiveId}: ${result.total.toFixed(2)}g from ${result.source} (layer ${maxLayer})`, result.perSpool);
+
+    const costMap = {};
+    try {
+      (await allQuery('SELECT id, cost, total_weight FROM spools')).forEach(s => {
+        costMap[s.id] = (s.cost > 0 && s.total_weight > 0) ? (s.cost / s.total_weight) : 0;
+      });
+    } catch (_) {}
+
+    let filamentCost = 0;
+    for (const [sIdStr, grams] of Object.entries(result.perSpool)) {
+      const spoolId = parseInt(sIdStr, 10);
+      filamentCost += grams * (costMap[spoolId] || 0);
+      await runQuery('UPDATE spools SET used_weight = MIN(total_weight, used_weight + ?), last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
+        [grams, state.name, spoolId]);
+      broadcastSpoolUpdated(spoolId);
+    }
+
+    const endTime = new Date();
+    const endEnergy = await getPrinterEnergyUsage();
+    const durationSeconds = Math.round((endTime - state.startTime) / 1000);
+    const energyUsed = Math.max(0, endEnergy - (state.startEnergy || 0));
+    const energyCost = energyUsed * (await getEnergyRate());
+    const filamentUsed = result.source === 'none' ? null : result.total;
+    const totalCost = energyCost + filamentCost;
+
+    await runQuery(`
+      UPDATE archives SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost = ?, filament_used_g = ?, filament_cost = ?,
+        total_cost = ?, thumbnail_path = COALESCE(?, thumbnail_path), usage_source = ?, max_layer_reached = ?, deducted_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `, [outcome, durationSeconds, energyUsed, energyCost, filamentUsed, filamentCost, totalCost, state.thumbnailPath || null,
+      result.source, maxLayer, archiveId]);
+    for (const [sIdStr, grams] of Object.entries(result.perSpool)) {
+      await runQuery('INSERT INTO archive_spools (archive_id, spool_id, weight_used_g) VALUES (?, ?, ?)', [archiveId, parseInt(sIdStr, 10), grams]);
+    }
+    state.totalGramsDeducted = result.total;
+    state.archiveId = null;
+    console.log(`[MQTT ${pid}] Print ${state.name} archived with ID ${archiveId}.`);
+    broadcastArchiveUpdated(archiveId);
+
+    const archivedState = { name: state.name, thumbnailPath: state.thumbnailPath };
+    captureArchiveMedia(printer, archiveId, archivedState, durationSeconds).catch(() => {});
+  };
 
   if (newStatus && newStatus !== state.status) {
     console.log(`[MQTT ${pid}] Print status changed from ${state.status} to ${newStatus}`);
-    
+
     if (newStatus === 'RUNNING' && state.status !== 'RUNNING' && state.status !== 'PAUSE') {
-      const isMidPrintRecovery = !!state.recoveredMidPrint;
-      state.recoveredMidPrint = false;
-      state.status = 'RUNNING';
-      if (!isMidPrintRecovery) {
-        // A fresh print starts at layer 0; whatever layer_num we hold belongs to the previous print.
-        state.staleLayerNum = state.layerNum;
-        state.layerNum = 0;
-      }
-      state.name = subTaskName || 'Unknown Print';
-      state.startTime = new Date();
-      state.startEnergy = await getPrinterEnergyUsage();
-      state.currentEnergy = 0;
-      state.currentEnergyCost = 0;
-      try {
-        const { getEnergyRate } = require('./ha');
-        state.energyRate = await getEnergyRate();
-      } catch (e) {
-        state.energyRate = 0;
-      }
-      state.predictedWeights = [];
-      state.slicerFilaments = [];
-      state.layerFilamentMap = null;
-      state.layerCounts = null;
-      state.rawMappingTrays = [];
-      state.validMappingTrays = [];
-      state.activeSlotTrays = {};
-      state.initialAssignments = {};
-      state.takeoverMap = {};
-      state.runoutSpools = {};
-      state.spoolDeductedGrams = {};
-      state.slotDeductedGrams = {};
-      state.totalGramsDeducted = 0;
-      state.lastDeductedLayer = 0;
-      state._deductionChain = Promise.resolve();
-      state.activeTrays = [];
-      state.trayProgress = {};
-      state.lastTrackedProgress = 0;
-      state.takeovers = [];
-      state.sawRunoutStage = false;
-      state.lastFeedingTrayId = null;
-
-      // Snapshot current tray -> spool assignments at print start so they are never lost if a spool runs out
-      try {
-        const initRows = await allQuery('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid]);
-        if (initRows) {
-          initRows.forEach(r => {
-            if (r.tray_id && r.spool_id) state.initialAssignments[r.tray_id] = r.spool_id;
-          });
-        }
-      } catch (_) {}
-
-      const runMapping = printData.mapping || printData.ams_mapping;
-      if (runMapping && Array.isArray(runMapping)) {
-        const rawDecoded = runMapping.map(m => decodeTrayId(m, activeExtruder));
-        const validTrays = rawDecoded.filter(Boolean);
-        state.rawMappingTrays = rawDecoded;
-        if (validTrays.length > 0) {
-          state.validMappingTrays = validTrays;
-          state.activeTrays = [...validTrays];
-          syncSlotTrays(pid, state);
-        }
-      } else if (printData.vt_tray && printData.vt_tray.id !== 255) {
-        state.activeTrays = [`0-${printData.vt_tray.id}`];
-        state.activeSlotTrays[0] = state.activeTrays[0];
-      }
-
-      const startFtpExtraction = () => {
-        if (!printData.gcode_file) return;
-        state.lastFetchedGcode = printData.gcode_file;
-        const { getPredictedWeights, extractThumbnailFrom3mf } = require('./ftp');
-        
-        const attemptWeights = (attempt) => {
-          if (state.status !== 'RUNNING' && state.status !== 'PAUSE') return;
-          getPredictedWeights(printer, printData.gcode_file, printData.subtask_name).then(async (res) => {
-            if (res && res.weights && Array.isArray(res.weights)) {
-              state.predictedWeights = res.weights;
-              state.slicerFilaments = res.filaments || [];
-              state.layerFilamentMap = res.layerMap || null;
-              state.layerCounts = res.layerCounts || null;
-              if (res.path) state.activeGcodeFile = res.path;
-              syncSlotTrays(pid, state);
-              console.log(`[MQTT ${pid}] Successfully extracted predicted weights (attempt ${attempt}):`, res.weights, 'Slot trays:', state.activeSlotTrays);
-
-              if (isMidPrintRecovery && state.layerNum > 0 && state.lastDeductedLayer === 0) {
-                // On server restart mid-print, pre-populate slotDeductedGrams and spoolDeductedGrams for already-completed layers
-                // without re-deducting from SQLite spools (which were already deducted prior to restart).
-                const completedLayer = state.layerNum - 1;
-                state.lastDeductedLayer = completedLayer + 1;
-                for (let l = 0; l <= completedLayer; l++) {
-                  const activeFils = (state.layerFilamentMap && state.layerFilamentMap[l]) ? state.layerFilamentMap[l] : [0];
-                  for (const fIdx of activeFils) {
-                    const fw = state.predictedWeights[fIdx] || 0;
-                    const cnt = (state.layerCounts && state.layerCounts[fIdx]) || Math.max(1, state.totalLayerNum || 100);
-                    const lg = cnt > 0 ? (fw / cnt) : 0;
-                    if (lg > 0) {
-                      state.slotDeductedGrams[fIdx] = (state.slotDeductedGrams[fIdx] || 0) + lg;
-                      state.totalGramsDeducted = (state.totalGramsDeducted || 0) + lg;
-                      const tId = state.activeSlotTrays?.[fIdx] || state.activeTrays?.[fIdx] || state.currentTrayId;
-                      const spId = tId ? state.initialAssignments?.[tId] : null;
-                      if (spId) {
-                        state.spoolDeductedGrams[spId] = (state.spoolDeductedGrams[spId] || 0) + lg;
-                      }
-                    }
-                  }
-                }
-                console.log(`[MQTT ${pid}] Mid-print recovery: restored tracking up to layer ${completedLayer} (${state.totalGramsDeducted.toFixed(1)}g)`);
-              } else if (state.layerNum > 0 && state.lastDeductedLayer === 0) {
-                // Fresh print that progressed a few layers while FTP was downloading
-                const targetCompleted = state.layerNum - 1;
-                if (targetCompleted >= 0) {
-                  console.log(`[MQTT ${pid}] Catching up initial layer deductions 0 to ${targetCompleted}`);
-                  state.lastDeductedLayer = targetCompleted + 1;
-                  processLayerDeductions(pid, state, 0, targetCompleted);
-                }
-              }
-            } else if (attempt < 3) {
-              const delay = attempt * 15000;
-              console.log(`[MQTT ${pid}] Weight extraction attempt ${attempt} found no matching 3MF, retrying in ${delay / 1000}s...`);
-              setTimeout(() => attemptWeights(attempt + 1), delay);
-            } else {
-              console.log(`[MQTT ${pid}] No matching 3MF weights found after ${attempt} attempts; leaving blank.`);
-            }
-          }).catch(err => {
-            console.log(`[MQTT ${pid}] Failed to fetch weights via FTP (attempt ${attempt}):`, err.message);
-            if (attempt < 3) setTimeout(() => attemptWeights(attempt + 1), attempt * 15000);
-          });
-        };
-        attemptWeights(1);
-        
-        const attemptThumbnail = (attempt) => {
-          const thumbPrefix = `${Date.now()}`;
-          extractThumbnailFrom3mf(printer, printData.gcode_file, thumbPrefix, printData.subtask_name).then(thumbPath => {
-            if (thumbPath) {
-              state.thumbnailPath = thumbPath;
-              if (state.archiveId) {
-                db.run('UPDATE archives SET thumbnail_path = ? WHERE id = ?', [thumbPath, state.archiveId], () => {
-                  broadcastArchiveUpdated(state.archiveId);
-                });
-              }
-              console.log(`[MQTT ${pid}] Thumbnail stored (attempt ${attempt}): ${thumbPath}`);
-            } else if (attempt < 3) {
-              const delay = attempt * 15000;
-              console.log(`[MQTT ${pid}] Thumbnail attempt ${attempt} failed, retrying in ${delay / 1000}s...`);
-              setTimeout(() => attemptThumbnail(attempt + 1), delay);
-            } else {
-              console.log(`[MQTT ${pid}] Could not extract thumbnail after ${attempt} attempts.`);
-            }
-          }).catch(err => {
-            console.log(`[MQTT ${pid}] Thumbnail fetch error (attempt ${attempt}):`, err.message);
-            if (attempt < 3) setTimeout(() => attemptThumbnail(attempt + 1), attempt * 15000);
-          });
-        };
-        attemptThumbnail(1);
-      };
-
-      if (isMidPrintRecovery) {
-        db.get('SELECT id, created_at, thumbnail_path FROM archives WHERE printer_id = ? AND status = "In Progress" ORDER BY id DESC LIMIT 1', [pid], (err, existingArch) => {
-          if (!err && existingArch && existingArch.id) {
-            state.archiveId = existingArch.id;
-            if (existingArch.created_at) state.startTime = new Date(existingArch.created_at);
-            if (existingArch.thumbnail_path) state.thumbnailPath = existingArch.thumbnail_path;
-            console.log(`[MQTT ${pid}] Recovered in-progress archive record ID ${state.archiveId}`);
-            startFtpExtraction();
-          } else {
-            db.run(`INSERT INTO archives (printer_id, print_name, status, created_at) VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP)`, [pid, state.name], function(insErr) {
-              if (!insErr) {
-                state.archiveId = this.lastID;
-                broadcastArchiveUpdated(state.archiveId);
-              }
-              startFtpExtraction();
-            });
-          }
-        });
+      if (state.interruptedArchiveId && state.archiveId === state.interruptedArchiveId && state.name === (subTaskName || 'Unknown Print')) {
+        // Brief IDLE report mid-print: carry on with the same print.
+        state.interruptedArchiveId = null;
+        state.status = 'RUNNING';
+        console.log(`[MQTT ${pid}] Resumed print ${state.archiveId} after a brief IDLE report`);
       } else {
-        db.run(`
-          INSERT INTO archives (printer_id, print_name, status, created_at)
-          VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP)
-        `, [pid, state.name], function(err) {
-          if (!err) {
-            state.archiveId = this.lastID;
-            console.log(`[MQTT ${pid}] Created in-progress archive record with ID ${state.archiveId}`);
-            broadcastArchiveUpdated(state.archiveId);
-            startFtpExtraction();
-          }
-        });
+        await startPrint();
       }
-
     } else if ((newStatus === 'FINISH' || newStatus === 'FAILED') && state.status !== 'FINISH' && state.status !== 'FAILED') {
       state.status = newStatus;
-      
-      if (!state.name) state.name = subTaskName || 'Unknown Print';
-      if (!state.startTime) state.startTime = new Date();
-      if (state.startEnergy === undefined) state.startEnergy = await getPrinterEnergyUsage();
-      
-      if (!state.activeTrays || state.activeTrays.length === 0 || !state.activeSlotTrays || Object.keys(state.activeSlotTrays).length === 0) {
-        const finishMapping = printData.mapping || printData.ams_mapping;
-        if (finishMapping && Array.isArray(finishMapping)) {
-          const rawDecoded = finishMapping.map(m => decodeTrayId(m, activeExtruder));
-          const validTrays = rawDecoded.filter(Boolean);
-          state.rawMappingTrays = rawDecoded;
-          if (validTrays.length > 0) {
-            state.validMappingTrays = validTrays;
-            state.activeTrays = validTrays;
-            syncSlotTrays(pid, state);
-          }
-        } else if (printData.vt_tray && printData.vt_tray.id !== 255) {
-          state.activeTrays = [`0-${printData.vt_tray.id}`];
-          if (!state.activeSlotTrays) state.activeSlotTrays = {};
-          state.activeSlotTrays[0] = state.activeTrays[0];
-        } else {
-          state.activeTrays = [];
-        }
+      try {
+        await endPrint(newStatus);
+      } catch (err) {
+        console.error(`[MQTT ${pid}] Failed to settle print:`, err.message);
       }
-      
-      if ((!state.predictedWeights || state.predictedWeights.length === 0) && printData.gcode_file) {
-        const { getPredictedWeights } = require('./ftp');
-        try {
-          const res = await getPredictedWeights(printer, printData.gcode_file, printData.subtask_name);
-          if (res && res.weights && Array.isArray(res.weights)) {
-            state.predictedWeights = res.weights;
-            state.slicerFilaments = res.filaments || [];
-            state.layerFilamentMap = res.layerMap || null;
-            state.layerCounts = res.layerCounts || null;
-            if (res.path) state.activeGcodeFile = res.path;
-            syncSlotTrays(pid, state);
-          }
-        } catch (err) {}
-      }
-
-      // If finished, complete any remaining layers up to totalLayerNum and AWAIT completion
-      if (newStatus === 'FINISH' && state.totalLayerNum > 0 && state.lastDeductedLayer < state.totalLayerNum) {
-        const fromL = state.lastDeductedLayer;
-        state.lastDeductedLayer = state.totalLayerNum;
-        await processLayerDeductions(pid, state, fromL, state.totalLayerNum - 1);
-      } else if (state._deductionChain) {
-        await state._deductionChain;
-      }
-
-      const endTime = new Date();
-      const endEnergy = await getPrinterEnergyUsage();
-      const durationSeconds = Math.round((endTime - state.startTime) / 1000);
-      
-      const energyUsed = Math.max(0, endEnergy - state.startEnergy);
-      const energyRate = await getEnergyRate();
-      const energyCost = energyUsed * energyRate;
-
-      let percentCompleted = 1.0;
-      if (newStatus === 'FAILED') {
-        percentCompleted = Math.max(0, state.progress || 0) / 100.0;
-      }
-
-      let filamentUsed = 0;
-      let filamentCost = 0;
-      // Deep-clone tracking structures so a subsequent IDLE reset cannot mutate archivedState
-      const archivedState = {
-        ...state,
-        predictedWeights: [...(state.predictedWeights || [])],
-        slicerFilaments: [...(state.slicerFilaments || [])],
-        activeTrays: [...(state.activeTrays || [])],
-        activeSlotTrays: { ...(state.activeSlotTrays || {}) },
-        initialAssignments: { ...(state.initialAssignments || {}) },
-        takeoverMap: { ...(state.takeoverMap || {}) },
-        runoutSpools: { ...(state.runoutSpools || {}) },
-        spoolDeductedGrams: { ...(state.spoolDeductedGrams || {}) },
-        slotDeductedGrams: { ...(state.slotDeductedGrams || {}) },
-        trayProgress: { ...(state.trayProgress || {}) },
-        takeovers: [...(state.takeovers || [])]
-      };
-      const spoolDeductions = [];
-      
-      // Select mappings and all spool costs so even spools that were unassigned mid-print have accurate cost data
-      db.all('SELECT id, cost, total_weight FROM spools', [], (spErr, allSpools) => {
-        const costMap = {};
-        if (!spErr && allSpools) {
-          allSpools.forEach(s => {
-            costMap[s.id] = (s.cost > 0 && s.total_weight > 0) ? (s.cost / s.total_weight) : 0;
-          });
-        }
-
-        db.all('SELECT tray_id, spool_id FROM ams_assignments WHERE printer_id = ?', [pid], (err, assignments) => {
-          const assignMap = { ...(archivedState.initialAssignments || {}) };
-          if (!err && assignments) {
-            assignments.forEach(a => {
-              if (a.tray_id && a.spool_id) assignMap[a.tray_id] = a.spool_id;
-            });
-          }
-
-          // Include any spools that ran out during this print
-          if (archivedState.runoutSpools) {
-            for (const [tId, sId] of Object.entries(archivedState.runoutSpools)) {
-              if (!assignMap[tId]) assignMap[tId] = sId;
-            }
-          }
-
-          const totalPredictedWeight = (archivedState.predictedWeights.reduce((a, b) => a + b, 0) || 0) * percentCompleted;
-
-          if (!archivedState.spoolDeductedGrams) archivedState.spoolDeductedGrams = {};
-          if (!archivedState.slotDeductedGrams) archivedState.slotDeductedGrams = {};
-
-          // If we have slicer predicted weights per slot, reconcile each slot against its assigned spool
-          if (archivedState.predictedWeights && archivedState.predictedWeights.length > 0) {
-            archivedState.predictedWeights.forEach((predWeight, slotIdx) => {
-              const expectedWeight = (predWeight || 0) * percentCompleted;
-              const alreadyDeducted = archivedState.slotDeductedGrams[slotIdx] || 0;
-              const delta = expectedWeight - alreadyDeducted;
-              const targetTray = archivedState.activeSlotTrays?.[slotIdx] || archivedState.activeTrays?.[slotIdx] || (slotIdx === 0 ? archivedState.currentTrayId : null);
-              const spoolId = targetTray ? assignMap[targetTray] : null;
-
-              if (spoolId) {
-                if (delta > 0.001) {
-                  console.log(`[MQTT ${pid}] Reconciling slot ${slotIdx} (tray ${targetTray}, spool ${spoolId}): deducting remaining ${delta.toFixed(2)}g (expected ${expectedWeight.toFixed(2)}g, live was ${alreadyDeducted.toFixed(2)}g)`);
-                  archivedState.spoolDeductedGrams[spoolId] = (archivedState.spoolDeductedGrams[spoolId] || 0) + delta;
-                  archivedState.slotDeductedGrams[slotIdx] = alreadyDeducted + delta;
-                  db.run('UPDATE spools SET used_weight = MIN(total_weight, used_weight + ?), last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
-                    [delta, archivedState.name, spoolId], () => {
-                      broadcastSpoolUpdated(spoolId);
-                    });
-                } else if (delta < -0.001 && newStatus === 'FINISH' && Math.abs(delta) < 2.0) {
-                  console.log(`[MQTT ${pid}] Adjusting slot ${slotIdx} rounding delta ${delta.toFixed(2)}g on spool ${spoolId}`);
-                  archivedState.spoolDeductedGrams[spoolId] = Math.max(0, (archivedState.spoolDeductedGrams[spoolId] || 0) + delta);
-                  db.run('UPDATE spools SET used_weight = MAX(0, used_weight + ?) WHERE id = ?', [delta, spoolId], () => {
-                    broadcastSpoolUpdated(spoolId);
-                  });
-                }
-              } else if (expectedWeight > 0) {
-                console.log(`[MQTT ${pid}] Warning: No spool assigned to tray ${targetTray} for slot ${slotIdx} (${expectedWeight.toFixed(2)}g expected)`);
-              }
-            });
-
-            for (const [sIdStr, weight] of Object.entries(archivedState.spoolDeductedGrams)) {
-              const spoolId = parseInt(sIdStr, 10);
-              if (weight > 0) {
-                filamentUsed += weight;
-                filamentCost += weight * (costMap[spoolId] || 0);
-                spoolDeductions.push({ spoolId, predicted: weight });
-              }
-            }
-          } else {
-            // Fallback if predictedWeights were never available (e.g. FTP failed)
-            const trayProgress = archivedState.trayProgress || {};
-            const totalTrackedProg = Object.values(trayProgress).reduce((a, b) => a + b, 0);
-            const allTraysUsed = Array.from(new Set([...archivedState.activeTrays, ...Object.keys(trayProgress)]));
-            const hasTakeover = (archivedState.takeovers && archivedState.takeovers.length > 0) || (allTraysUsed.length > 1 && totalTrackedProg > 0);
-
-            if (hasTakeover && totalTrackedProg > 0 && totalPredictedWeight > 0) {
-              console.log(`[MQTT ${pid}] Distributing ${totalPredictedWeight.toFixed(1)}g proportionately across takeover trays:`, trayProgress);
-              allTraysUsed.forEach(trayId => {
-                const prog = trayProgress[trayId] || 0;
-                if (prog > 0) {
-                  const trayRatio = prog / totalTrackedProg;
-                  const weightUsed = totalPredictedWeight * trayRatio;
-                  filamentUsed += weightUsed;
-                  const spoolId = assignMap[trayId];
-                  if (spoolId) {
-                    db.run('UPDATE spools SET used_weight = MIN(total_weight, used_weight + ?), last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
-                      [weightUsed, archivedState.name, spoolId], () => {
-                        broadcastSpoolUpdated(spoolId);
-                      });
-                    spoolDeductions.push({ spoolId, predicted: weightUsed });
-                    filamentCost += weightUsed * (costMap[spoolId] || 0);
-                  }
-                }
-              });
-            } else {
-              archivedState.activeTrays.forEach((trayId, idx) => {
-                const predicted = (archivedState.predictedWeights[idx] || 0) * percentCompleted;
-                if (predicted > 0) {
-                  filamentUsed += predicted;
-                  const spoolId = assignMap[trayId];
-                  if (spoolId) {
-                    db.run('UPDATE spools SET used_weight = MIN(total_weight, used_weight + ?), last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
-                      [predicted, archivedState.name, spoolId], () => {
-                        broadcastSpoolUpdated(spoolId);
-                      });
-                    spoolDeductions.push({ spoolId, predicted });
-                    filamentCost += predicted * (costMap[spoolId] || 0);
-                  }
-                }
-              });
-            }
-          }
-
-          if (filamentUsed === 0 && archivedState.predictedWeights.length > 0) {
-            filamentUsed = totalPredictedWeight;
-          }
-
-          const totalCost = energyCost + filamentCost;
-
-          const handleArchiveSave = async (err, rowId) => {
-            if (err) return;
-            const archiveId = rowId;
-            console.log(`[MQTT ${pid}] Print ${archivedState.name} archived with ID ${archiveId}.`);
-
-            spoolDeductions.forEach(({ spoolId, predicted }) => {
-              db.run('INSERT INTO archive_spools (archive_id, spool_id, weight_used_g) VALUES (?, ?, ?)',
-                [archiveId, spoolId, predicted]);
-            });
-
-            broadcastArchiveUpdated(archiveId);
-
-            let rtspSuccessPath = null;
-            try {
-              const { captureCameraSnapshot } = require('./camera');
-              rtspSuccessPath = await captureCameraSnapshot(printer, archiveId);
-              if (rtspSuccessPath) {
-                db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [rtspSuccessPath, archiveId]);
-                const path = require('path');
-                const absolutePhotoPath = path.join(__dirname, 'data', rtspSuccessPath.replace(/^\//, ''));
-                const absoluteThumbPath = archivedState.thumbnailPath ? path.join(__dirname, 'data', archivedState.thumbnailPath.replace(/^\//, '')) : null;
-                const { analyzePrint } = require('./ai');
-                const aiResult = await analyzePrint(absolutePhotoPath, absoluteThumbPath, archivedState.name, durationSeconds);
-                if (aiResult) {
-                  db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), archiveId]);
-                }
-                broadcastArchiveUpdated(archiveId);
-              }
-            } catch (camErr) {}
-
-            setTimeout(async () => {
-              try {
-                const { downloadLatestTimelapse } = require('./ftp');
-                const paths = await downloadLatestTimelapse(printer, archivedState.name, archiveId);
-                
-                if (paths.timelapsePath) {
-                  db.run('UPDATE archives SET timelapse_path = ? WHERE id = ?', [paths.timelapsePath, archiveId]);
-                  
-                  if (!rtspSuccessPath && paths.localPath) {
-                    const { extractFrameFromMp4 } = require('./camera');
-                    const path = require('path');
-                    const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${archiveId}_photo.jpg`);
-                    const mp4Extracted = await extractFrameFromMp4(paths.localPath, fallbackPhotoPath);
-                    
-                    if (mp4Extracted) {
-                      const relativePhotoPath = `/media/${archiveId}_photo.jpg`;
-                      db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [relativePhotoPath, archiveId]);
-                      
-                      const absoluteThumbPath = archivedState.thumbnailPath ? path.join(__dirname, 'data', archivedState.thumbnailPath.replace(/^\//, '')) : null;
-                      const { analyzePrint } = require('./ai');
-                      const aiResult = await analyzePrint(mp4Extracted, absoluteThumbPath, archivedState.name, durationSeconds);
-                      if (aiResult) {
-                        db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), archiveId]);
-                      }
-                    }
-                  }
-                  broadcastArchiveUpdated(archiveId);
-                }
-              } catch (e) {}
-            }, 60000);
-          };
-
-          const targetArchiveId = archivedState.archiveId;
-          state.archiveId = null;
-
-          if (targetArchiveId) {
-            db.run(`
-              UPDATE archives SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost = ?, filament_used_g = ?, filament_cost = ?, total_cost = ?, thumbnail_path = COALESCE(?, thumbnail_path)
-              WHERE id = ?
-            `, [newStatus, durationSeconds, energyUsed, energyCost, filamentUsed, filamentCost, totalCost, archivedState.thumbnailPath || null, targetArchiveId], function(err) {
-              handleArchiveSave(err, targetArchiveId);
-            });
-          } else {
-            // If archiveId is null, the container might have restarted mid-print. Look for an orphaned "In Progress" record.
-            db.get('SELECT id FROM archives WHERE printer_id = ? AND status = "In Progress" ORDER BY id DESC LIMIT 1', [pid], (err, row) => {
-              if (row && row.id) {
-                db.run(`
-                  UPDATE archives SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost = ?, filament_used_g = ?, filament_cost = ?, total_cost = ?, thumbnail_path = COALESCE(?, thumbnail_path)
-                  WHERE id = ?
-                `, [newStatus, durationSeconds, energyUsed, energyCost, filamentUsed, filamentCost, totalCost, archivedState.thumbnailPath || null, row.id], function(err) {
-                  handleArchiveSave(err, row.id);
-                });
-              } else {
-                db.run(`
-                  INSERT INTO archives (printer_id, print_name, status, duration_seconds, energy_kwh, energy_cost, filament_used_g, filament_cost, total_cost, thumbnail_path)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                `, [pid, archivedState.name, newStatus, durationSeconds, energyUsed, energyCost, filamentUsed, filamentCost, totalCost, archivedState.thumbnailPath || null], function(err) {
-                  handleArchiveSave(err, this.lastID);
-                });
-              }
-            });
-          }
-        });
-      });
-    } else {
-      if (newStatus === 'IDLE' && state.status !== 'IDLE') {
+    } else if (newStatus === 'IDLE' && state.status !== 'IDLE') {
+      if ((state.status === 'RUNNING' || state.status === 'PAUSE') && state.archiveId) {
+        // Keep the print's tracking; a RUNNING report for the same print resumes it.
+        state.interruptedArchiveId = state.archiveId;
+        state.status = 'IDLE';
+      } else {
         const firstPayload = state.isFirstPayload;
         const preservedRaw = state.raw;
         Object.assign(state, IDLE_STATE());
         state.isFirstPayload = firstPayload;
         state.raw = preservedRaw;
-      } else {
-        state.status = newStatus;
       }
+    } else {
+      state.status = newStatus;
     }
   }
 
