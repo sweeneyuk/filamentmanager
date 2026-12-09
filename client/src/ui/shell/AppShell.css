@@ -122,3 +122,5 @@
 .ui-more__link.active { background: var(--selected); }
 .ui-more__link.active svg { color: var(--accent); }
 .ui-more__link .ui-nav__tip { display: none; }
+/* The icon-rail rule above hides every .ui-nav__label under 1100 px; keep them visible in the More sheet. */
+.ui-more__link .ui-nav__label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
