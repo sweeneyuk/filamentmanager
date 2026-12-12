@@ -1,5 +1,6 @@
 import Field from '../../ui/Field';
 import { currencySymbol } from '../../lib/format.js';
+import CatalogSection from './CatalogSection';
 
 export default function StockTab({ settings, onChange }) {
   const v = (name) => settings[name] || '';
@@ -35,6 +36,7 @@ export default function StockTab({ settings, onChange }) {
           {num('calc_avg_wattage', 'Average printer power (W)', '1', 'e.g. 150')}
         </div>
       </div>
+      <CatalogSection />
     </>
   );
 }

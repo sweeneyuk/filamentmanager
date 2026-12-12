@@ -11,6 +11,13 @@
 import http from 'node:http';
 import { Server } from 'socket.io';
 import { buildScenario } from './fixtures.mjs';
+import { createRequire } from 'node:module';
+
+// The filament catalogue uses the real bundled research snapshot, without SpoolmanDB.
+const require = createRequire(import.meta.url);
+const { mergeLines } = require('../../server/filamentCatalog.js');
+const catalogLines = mergeLines(require('../../server/catalog/research.json').lines, []);
+const catalogBrands = [...new Set(catalogLines.map((l) => l.brand))].map((name) => ({ name, line_count: catalogLines.filter((l) => l.brand === name).length }));
 
 const args = process.argv.slice(2);
 const argValue = (flag, fallback) => {
@@ -57,7 +64,7 @@ const parseBody = (req, buf) => {
 
 const authOk = (req) => /^Bearer \S+/.test(req.headers.authorization || '');
 
-function getRoute(path) {
+function getRoute(path, url) {
   const d = data;
   const table = {
     '/api/settings': () => d.settings,
@@ -74,6 +81,9 @@ function getRoute(path) {
     '/api/jobs': () => d.jobs,
     '/api/scrapsaver/models': () => d.scrapModels,
     '/api/backups': () => d.backups,
+    '/api/catalog/brands': () => catalogBrands,
+    '/api/catalog/lines': () => catalogLines.filter((l) => l.brand.toLowerCase() === String(url?.searchParams.get('brand')).toLowerCase()),
+    '/api/catalog/status': () => ({ spoolmandb_fetched_at: '2026-12-12T09:00:00.000Z', next_refresh_at: '2027-01-11T09:00:00.000Z', last_error: null, brands: catalogBrands.length, lines: catalogLines.length, colours: catalogLines.reduce((n, l) => n + (l.colours?.length || 0), 0) }),
     '/api/ha/rate': () => ({ rate: 0.5 }),
     '/api/export/csv': () => 'id,brand\n1,Bambu Lab\n',
   };
@@ -91,6 +101,7 @@ function postAnswer(method, path, body) {
     data.materials = [...data.materials.filter((m) => m.id !== 98), material];
     return material;
   }
+  if (path === '/api/catalog/refresh') return getRoute('/api/catalog/status')();
   if (path === '/api/chat') return { text: 'Mock reply' };
   if (path === '/api/calculator/parse') {
     return { weights: [{ weight: 50, hex: '#112233' }, { weight: 20, hex: '#ffffff' }], printTimeSeconds: 7200, thumbnailPath: null };
@@ -147,7 +158,7 @@ const server = http.createServer(async (req, res) => {
 
   if (path.startsWith('/api/backups/download/')) return send(res, 200, Buffer.from('PK'), 'application/zip');
   if (data.fail) return send(res, 500, { error: 'Mock failure' });
-  const route = getRoute(path);
+  const route = getRoute(path, url);
   if (!route) return send(res, 404, { error: `No mock for ${path}` });
   const value = route();
   return send(res, 200, value, typeof value === 'string' ? 'text/csv' : 'application/json');
