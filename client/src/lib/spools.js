@@ -94,8 +94,10 @@ export function materialTotals(spools) {
   return [...totals].map(([material, grams]) => ({ material, grams }));
 }
 
+// Active spools that are nearly empty. Archived spools are never offered.
 export function scrapSpools(spools) {
   return (spools || []).filter((s) => {
+    if (s.archived) return false;
     const left = s.total_weight - s.used_weight;
     return left < 100 && left > 0;
   });

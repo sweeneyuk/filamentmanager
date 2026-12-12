@@ -27,3 +27,12 @@
 .ss-model__warn { color: var(--warning); font-size: var(--fs-tiny); font-weight: 700; }
 .ss-model__actions { display: flex; }
 .ss-form { display: flex; flex-direction: column; gap: 14px; }
+.ss-panel { display: flex; flex-direction: column; gap: 12px; }
+.ss-panel > p, .ss-note { margin: 0; font-size: var(--fs-small); }
+.ss-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.ss-idea { flex-wrap: wrap; align-items: center; padding: 12px 12px 12px 16px; }
+.ss-idea .ss-model__text { align-items: center; }
+.ss-idea__copies { color: var(--accent-text); font-size: var(--fs-small); font-weight: 700; }
+.ss-idea__links { display: flex; flex-wrap: wrap; gap: 6px; }
+.ss-col--wide { flex: 2 1 480px; }
+.ss-idea .ss-model__text { flex: 1 1 200px; }

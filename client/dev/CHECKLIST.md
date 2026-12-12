@@ -38,6 +38,8 @@ the control is a real button/link/input reachable by Tab (checked for name and 4
 ## Scrap saver
 - [x] Spools under 100 g, select dims models — test_lists_only_scrap_spools, test_selecting_marks_models_that_do_not_fit
 - [x] Add model dialog, delete asks first, external link — test_add_model, test_delete_asks_first, test_external_link
+- [x] Archived spools never listed — test_archived_spools_are_hidden
+- [x] Curated toy and fidget ideas filtered by the picked spool's weight, by kind, with model-site search links — test_ideas_filter_by_selected_spool, test_idea_kind_filter, test_idea_search_links
 
 ## Analytics
 - [x] Four tiles, material and failure bars, success donut, problem filament — test_tiles, test_bars_and_failures

@@ -26,7 +26,7 @@ const spools = () => [
   spool({ id: 2, color: '#000000', color_name: 'Black', total_weight: 500, used_weight: 100, cost: 30 }),
   spool({ id: 3, color: '#ffffff', color_name: 'White', total_weight: 1000, used_weight: 950 }),
   spool({ id: 4, color: '#ff8800', color_name: 'Orange', total_weight: 1000, used_weight: 1000 }),
-  spool({ id: 5, color: '#00aa00', color_name: 'Green', total_weight: 1000, used_weight: 200, archived: 1 }),
+  spool({ id: 5, color: '#00aa00', color_name: 'Green', total_weight: 1000, used_weight: 960, archived: 1 }),
   spool({ id: 6, color: '#008080', color_name: null, total_weight: 1000, used_weight: 940 }),
 ];
 
