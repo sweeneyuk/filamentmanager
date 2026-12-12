@@ -60,6 +60,9 @@ test('materialTotals', () => {
 test('scrapSpools keeps 0 < left < 100', () => {
   assert.deepEqual(scrapSpools([s(1, 1000, 950), s(2, 1000, 1000), s(3, 1000, 900), s(4, 1000, 940)]).map((x) => x.id), [1, 4])
 })
+test('scrapSpools never lists archived spools', () => {
+  assert.deepEqual(scrapSpools([s(1, 1000, 950, { archived: 1 }), s(2, 1000, 960, { archived: 0 }), s(3, 1000, 970, { archived: true })]).map((x) => x.id), [2])
+})
 test('restockUrl', () => {
   assert.equal(restockUrl({}, {}), null)
   assert.equal(restockUrl({ shopify_variant_id: 'https://x.test/p' }, {}), 'https://x.test/p')
