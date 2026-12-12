@@ -1,16 +1,27 @@
 // Temperature and fan decoding, moved unchanged from PrintStatus.jsx.
 // The owner has confirmed these readings are correct: do not change the maths.
+// Only the fallback target for an idle nozzle was changed (2026-12-12).
 
 export function nozzleReadings(state) {
   const extInfo = state?.raw?.device?.extruder?.info;
   if (Array.isArray(extInfo) && extInfo.length > 1) {
     const labels = ['Left nozzle', 'Right nozzle'];
-    // Reversed so the left nozzle (originally index 1) comes first.
-    return [...extInfo].reverse().map((ext, i) => {
+    const decoded = extInfo.map((ext) => {
       const isPacked = ext.temp > 1000;
       const temp = isPacked ? (ext.temp & 0xFFFF) : (ext.temp || 0);
       const explicitTarget = isPacked ? (ext.temp >> 16) : ext.htar;
-      const target = explicitTarget > 1 ? explicitTarget : (state.raw.nozzle_target_temper || 0);
+      return { ext, temp, explicitTarget };
+    });
+    // nozzle_target_temper is the active nozzle's target only. An idle nozzle
+    // reports no target of its own, so it must not borrow the other one's.
+    const extState = state.raw.device.extruder.state;
+    const activeId = typeof extState === 'number' ? (extState >> 8) & 1 : undefined;
+    const anyExplicit = decoded.some((d) => d.explicitTarget > 1);
+    const mayBorrow = (ext) => (activeId !== undefined ? ext.id === activeId : !anyExplicit);
+    // Reversed so the left nozzle (originally index 1) comes first.
+    return decoded.reverse().map(({ ext, temp, explicitTarget }, i) => {
+      const fallback = mayBorrow(ext) ? (state.raw.nozzle_target_temper || 0) : 0;
+      const target = explicitTarget > 1 ? explicitTarget : fallback;
       return { label: labels[i] || `Nozzle ${i + 1}`, temp, target };
     });
   }
