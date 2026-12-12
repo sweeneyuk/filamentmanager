@@ -8,6 +8,7 @@ import { useAlert } from '../../contexts/AlertContext';
 import { currencySymbol } from '../../lib/format.js';
 import useSpoolForm, { lookupKnowledge } from './useSpoolForm';
 import WeightHints from './WeightHints';
+import CatalogPicker from './CatalogPicker';
 
 export default function SpoolForm({ open, spool, brands, materials, knowledge, currency, onClose, onSaved }) {
   const { showAlert, showPrompt } = useAlert();
@@ -108,6 +109,20 @@ export default function SpoolForm({ open, spool, brands, materials, knowledge, c
       )}
     >
       <form id="sp-form" className="sp-form" onSubmit={submit}>
+        {!editing && (
+          <CatalogPicker
+            open={open}
+            brands={brands}
+            materials={materials}
+            currency={currency}
+            onListsChanged={onSaved}
+            onError={(msg) => showAlert('Catalogue', msg, true)}
+            onApply={(fields, brandName) => {
+              setValues((v) => ({ ...v, ...fields }));
+              if (brandName) setActiveKnowledge(lookupKnowledge(knowledge, brandName));
+            }}
+          />
+        )}
         <fieldset>
           <legend>Filament</legend>
           <div className="sp-form__grid">

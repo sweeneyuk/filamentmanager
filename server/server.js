@@ -282,6 +282,21 @@ app.delete('/api/jobs/:id', (req, res) => {
   });
 });
 
+// --- Filament catalogue (bundled research + SpoolmanDB, refreshed monthly) ---
+const { createCatalog } = require('./filamentCatalog');
+const filamentCatalog = createCatalog();
+if (process.env.NODE_ENV !== 'test') filamentCatalog.start();
+
+app.get('/api/catalog/status', (req, res) => res.json(filamentCatalog.status()));
+app.get('/api/catalog/brands', (req, res) => res.json(filamentCatalog.brands()));
+app.get('/api/catalog/lines', (req, res) => {
+  if (!req.query.brand) return res.status(400).json({ error: 'brand is required' });
+  res.json(filamentCatalog.linesFor(String(req.query.brand)));
+});
+app.post('/api/catalog/refresh', async (req, res) => {
+  res.json(await filamentCatalog.refresh({ force: true }));
+});
+
 // GET /api/knowledge/brands
 app.get('/api/knowledge/brands', (req, res) => {
   try {
