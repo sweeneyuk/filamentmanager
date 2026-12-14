@@ -12,6 +12,7 @@ const FIELDS = [
   ['pm', 'pm'],
   ['rpm', 'rpm'],
   ['f_type', 'filterType'],
+  ['type', 'filterType'],
   ['f_use', 'filterUsed'],
   ['f_to', 'filterTotal'],
 ];
@@ -57,4 +58,13 @@ function mergePurifier(prev, printData) {
   return next;
 }
 
-module.exports = { mergePurifier, auxConnected, GEARS };
+const KNOWN_KEYS = new Set([...FIELDS.map(([key]) => key), 'cust']);
+
+// Names of aps fields this file does not read yet, so the log can show what a printer sends.
+function unknownApsKeys(printData) {
+  const aps = printData && printData.device && printData.device.aps;
+  if (!aps || typeof aps !== 'object') return [];
+  return Object.keys(aps).filter((key) => !KNOWN_KEYS.has(key));
+}
+
+module.exports = { mergePurifier, auxConnected, unknownApsKeys, GEARS };

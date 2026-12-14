@@ -24,18 +24,20 @@ export default function Purifier({ purifier }) {
           label="Fan"
           value={view.rpm === null ? dash : <>{view.rpm.toLocaleString('en-GB')} <span className="ps-target">rpm</span></>}
         />
-        <StatTile
-          label="Filter"
-          value={view.filterLeft === null ? dash : `${view.filterLeft}% left`}
-          sub={view.filterLeft !== null && (
-            <ProgressBar
-              className="ps-purifier__bar"
-              fraction={view.filterLeft / 100}
-              tone={view.filterTone}
-              label="Filter life left"
-            />
-          )}
-        />
+        {view.filterLeft !== null && (
+          <StatTile
+            label="Filter"
+            value={`${view.filterLeft}% left`}
+            sub={
+              <ProgressBar
+                className="ps-purifier__bar"
+                fraction={view.filterLeft / 100}
+                tone={view.filterTone}
+                label="Filter life left"
+              />
+            }
+          />
+        )}
       </div>
       {view.filterLeft !== null && view.filterLeft <= 10 && (
         <p className="ps-purifier__warn">Filter nearly used up. Replace it soon.</p>
