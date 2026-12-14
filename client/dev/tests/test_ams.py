@@ -111,3 +111,26 @@ def test_finished_print_has_no_feeding_marks(open_app):
     expect(page.locator("header .ui-pill")).to_have_text("Finished")
     expect(slot(page, "Slot 4, PLA, 691 grams left")).to_be_visible()
     expect(page.locator(".ps-slot.is-feeding, .ps-slot.is-in-use")).to_have_count(0)
+
+
+SPOOL_9 = {"id": 9, "brand_id": 1, "brand_name": "Bambu Lab", "material_id": 1, "material_name": "PLA",
+           "subtype": "Basic", "color": "#3366cc", "color_name": "Blue", "total_weight": 1000,
+           "empty_weight": 250, "used_weight": 100, "archived": 0}
+
+
+def test_loaded_spool_shows_live(open_app, mock):
+    """A roll the AMS adds by RFID shows in its slot without a refresh."""
+    page = open_app("/")
+    expect(slot(page, "Slot 3, not assigned")).to_be_visible()
+    mock.emit("spool_added", SPOOL_9)
+    mock.emit("ams_assignments_update", {"1": {"0-0": 2, "0-1": 3, "0-2": 9, "0-3": 1}})
+    expect(slot(page, "Slot 3, PLA, 900 grams left")).to_be_visible()
+
+
+def test_spool_update_shows_live(open_app, mock):
+    page = open_app("/")
+    expect(slot(page, "Slot 4, PLA, 691 grams left, feeding")).to_be_visible()
+    mock.emit("spool_updated", {"id": 1, "brand_id": 1, "brand_name": "Bambu Lab", "material_id": 1,
+                                "material_name": "PLA", "color": "#9d2235", "color_name": "Dark Red",
+                                "total_weight": 1000, "empty_weight": 250, "used_weight": 409, "archived": 0})
+    expect(slot(page, "Slot 4, PLA, 591 grams left, feeding")).to_be_visible()

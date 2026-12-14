@@ -3,7 +3,7 @@ const { db, allQuery, getQuery, runQuery } = require('./database');
 const { getPrinterEnergyUsage, getEnergyRate } = require('./ha');
 const { getBambuVariantId } = require('./bambuCatalog');
 const { createAmsSync } = require('./amsSync');
-const { broadcastArchiveUpdated, broadcastSpoolUpdated } = require('./broadcast');
+const { broadcastArchiveUpdated, broadcastSpoolUpdated, broadcastSpoolAdded } = require('./broadcast');
 const fs = require('fs');
 const path = require('path');
 const { savePrintFile, loadUsage } = require('./printFile');
@@ -1162,8 +1162,9 @@ const amsSync = createAmsSync({
   runQuery,
   getVariantId: getBambuVariantId,
   isPrinting: (pid) => ['RUNNING', 'PAUSE'].includes(printStates[pid]?.status),
-  onSpoolAdded: (id) => ioInstance && ioInstance.emit('spool_added', { id }),
-  onSpoolUpdated: (id) => ioInstance && ioInstance.emit('spool_updated', { id })
+  // Send the whole spool record, as the API routes do; screens merge it in place.
+  onSpoolAdded: (id) => broadcastSpoolAdded(id),
+  onSpoolUpdated: (id) => broadcastSpoolUpdated(id)
 });
 
 async function syncAmsSpools(pid, amsDataArray) {

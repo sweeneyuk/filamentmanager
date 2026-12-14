@@ -45,7 +45,10 @@ export default function useSpoolData() {
     if (!socket) return undefined;
     const patch = (fn) => setData((d) => (d ? { ...d, ...fn(d) } : d));
     const handlers = {
-      ams_update: (msg) => patch(() => ({ ams: msg })),
+      // /api/ams is keyed by printer; each update carries one printer's units.
+      ams_update: (msg) => {
+        if (msg?.printer_id != null) patch((d) => ({ ams: { ...(d.ams || {}), [msg.printer_id]: msg.ams } }));
+      },
       ams_assignments_update: (msg) => patch(() => ({ assignments: msg || {} })),
       spool_updated: (spool) => {
         if (spool?.id) patch((d) => ({ spools: d.spools.map((s) => (s.id === spool.id ? { ...s, ...spool } : s)) }));
