@@ -9,6 +9,7 @@ const path = require('path');
 const { savePrintFile, loadUsage } = require('./printFile');
 const { settleUsage } = require('./settleUsage');
 const { usageUpTo } = require('./gcodeUsage');
+const { mergePurifier } = require('./purifier');
 
 const clients = {}; // printer_id -> mqtt client
 const amsDataMap = {}; // printer_id -> ams data
@@ -64,6 +65,7 @@ const IDLE_STATE = () => ({
   totalLayerNum: 0,
   stage: 'Idle',
   activeGcodeFile: null,
+  purifier: null,
   raw: null
 });
 
@@ -544,6 +546,9 @@ const handlePrintStatus = async (printer, printData) => {
       ...(mergedDevice ? { device: mergedDevice } : {})
     };
   }
+
+  // E1 air purifier, reported inside the printer's own report (print.device.aps)
+  state.purifier = mergePurifier(state.purifier, printData);
 
   // Live Telemetry
   if (printData.mc_percent !== undefined) state.progress = printData.mc_percent;
@@ -1103,9 +1108,11 @@ const handlePrintStatus = async (printer, printData) => {
       } else {
         const firstPayload = state.isFirstPayload;
         const preservedRaw = state.raw;
+        const preservedPurifier = state.purifier;
         Object.assign(state, IDLE_STATE());
         state.isFirstPayload = firstPayload;
         state.raw = preservedRaw;
+        state.purifier = preservedPurifier;
       }
     } else {
       state.status = newStatus;

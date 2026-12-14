@@ -111,3 +111,20 @@ def test_finished_without_name(open_app):
     expect(page.get_by_text("Bed", exact=True)).to_be_visible()
     expect(page.get_by_text("No print yet")).to_have_count(0)
     expect(page.get_by_text("Last print")).to_have_count(0)
+
+
+def test_air_purifier(open_app):
+    page = open_app("/")
+    purifier = page.get_by_role("region", name="Air purifier")
+    expect(purifier.locator(".ui-pill")).to_have_text("Auto")
+    expect(tile(page, "Air quality")).to_contain_text("7")
+    expect(tile(page, "Air quality")).to_contain_text("Good")
+    expect(tile(page, "Fan")).to_contain_text("1,830 rpm")
+    expect(tile(page, "Filter")).to_contain_text("14% left")
+    expect(purifier.get_by_role("progressbar", name="Filter life left")).to_have_attribute("aria-valuenow", "14")
+
+
+def test_no_air_purifier(open_app):
+    page = open_app("/", scenario="idle")
+    expect(page.get_by_text("Benchy")).to_be_visible()
+    expect(page.get_by_role("region", name="Air purifier")).to_have_count(0)
