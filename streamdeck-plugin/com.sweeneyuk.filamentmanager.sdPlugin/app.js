@@ -498,6 +498,46 @@ function drawTemperature(title, temp, target) {
   }
 }
 
+// E1 air purifier, same bands as the web app (client/src/lib/purifier.js).
+function getPurifier() {
+  for (let id of Object.keys(printStates)) {
+    const p = printStates[id] && printStates[id].purifier;
+    if (p && p.connected === true) return p;
+  }
+  return null;
+}
+
+function purifierAir(pm) {
+  if (!Number.isFinite(pm)) return null;
+  if (pm <= 12) return { label: "Good", tone: "accent" };
+  if (pm <= 35) return { label: "Moderate", tone: "warning" };
+  return { label: "Poor", tone: "danger" };
+}
+
+function drawPurifier(p) {
+  label("Air");
+  if (!p || p.connected !== true) {
+    text("Not", 72, 70, 22, T.muted);
+    text("connected", 72, 96, 22, T.muted);
+    return;
+  }
+  const air = purifierAir(p.pm);
+  const tone = air ? TONES[air.tone].fg : T.muted;
+  text(Number.isFinite(p.pm) ? String(p.pm) : "–", 72, 58, 40, tone, { weight: 700 });
+  text(air ? `${air.label} · µg/m³` : "PM2.5", 72, 86, 15, T.muted);
+  const left = Number.isFinite(p.filterUsed) && Number.isFinite(p.filterTotal) && p.filterTotal > 0
+    ? Math.max(0, Math.min(100, Math.round(100 * (1 - p.filterUsed / p.filterTotal))))
+    : null;
+  if (left === null) {
+    const mode = p.gear ? p.gear.charAt(0).toUpperCase() + p.gear.slice(1) : "On";
+    pill(mode, 120, p.gear && p.gear !== "off" ? "accent" : "neutral", { size: 16 });
+    return;
+  }
+  const barTone = left <= 10 ? T.danger : left <= 25 ? T.warning : T.accent;
+  bar(18, 104, 108, 9, left / 100, barTone);
+  text(`Filter ${left}%`, 72, 128, 16, left <= 25 ? barTone : T.muted);
+}
+
 function drawKey(context, action, settings, state) {
   ctx.clearRect(0, 0, 144, 144);
   ctx.fillStyle = T.surface;
@@ -682,26 +722,8 @@ function drawKey(context, action, settings, state) {
     }
     pill(`£${cost.toFixed(2)}`, 120, "warning");
   }
-  else if (action === "com.sweeneyuk.filamentmanager.cost" || action === "com.sweeneyuk.filamentmanager.filament") {
-    label("Filament");
-
-    const totalTarget = (state.predictedWeights && state.predictedWeights.length > 0)
-      ? state.predictedWeights.reduce((a, b) => a + b, 0)
-      : 0;
-
-    let usedGrams = 0;
-    if (state.totalGramsDeducted !== undefined && state.totalGramsDeducted > 0) {
-      usedGrams = state.totalGramsDeducted;
-    } else if (totalTarget > 0) {
-      usedGrams = totalTarget * progress / 100;
-    }
-
-    text(`${usedGrams.toFixed(1)}g`, 72, 66, 40, T.text, { weight: 700 });
-
-    if (totalTarget > 0) {
-      text(`of ${totalTarget.toFixed(0)}g`, 72, 100, 18, T.muted);
-      bar(18, 118, 108, 10, usedGrams / totalTarget, filament);
-    }
+  else if (action === "com.sweeneyuk.filamentmanager.purifier") {
+    drawPurifier(getPurifier() || state.purifier);
   }
 
   sendImageToContext(context, canvas.toDataURL("image/png"));

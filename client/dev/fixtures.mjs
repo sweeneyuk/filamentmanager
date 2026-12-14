@@ -54,6 +54,7 @@ const printingState = () => ({
   currentTrayId: '0-3', activeTrays: ['0-3'],
   bedTemp: 55, bedTarget: 55, chamberTemp: 38, nozzleTemp: 215, nozzleTarget: 220,
   light: true, startTime: '2026-11-26T10:00:00.000Z', takeovers: [],
+  purifier: { connected: true, gearId: 15, gear: 'auto', pm: 7, rpm: 1830, filterType: 1, filterUsed: 620, filterTotal: 720 },
   raw: {
     device: { extruder: { info: [{ id: 0, temp: (220 << 16) | 215 }, { id: 1, temp: 35 }] } },
     cooling_fan_speed: '15', heatbreak_fan_speed: '0', big_fan1_speed: '0', big_fan2_speed: '0',

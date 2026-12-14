@@ -38,6 +38,14 @@
 .ps-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .ps-target { font-size: var(--fs-caption); font-weight: 400; color: var(--muted); }
 .ps-fans { margin: 0; color: var(--muted); font-size: var(--fs-small); }
+.ps-purifier { display: flex; flex-direction: column; gap: 10px; }
+.ps-purifier__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ps-purifier__title { margin: 0; font-size: var(--fs-card); font-weight: 600; }
+.ps-purifier__bar { margin-top: 8px; }
+.ps-purifier__warn { margin: 0; color: var(--warning); font-size: var(--fs-small); }
+.ps-air--accent { color: var(--accent-text); }
+.ps-air--warning { color: var(--warning); }
+.ps-air--danger { color: var(--danger); }
 
 .ps-idle { display: flex; flex-direction: column; gap: 20px; padding: 24px; }
 .ps-idle__head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }

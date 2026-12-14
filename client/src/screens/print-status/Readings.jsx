@@ -1,6 +1,7 @@
 import StatTile from '../../ui/StatTile';
 import { nozzleReadings, chamberReading } from '../../lib/temperature.js';
 import { fanLine } from './text';
+import Purifier from './Purifier';
 
 const deg = (n) => `${Math.round(Number(n) || 0)}°`;
 
@@ -23,6 +24,7 @@ export default function Readings({ state }) {
         ))}
       </div>
       <p className="ps-fans">{fanLine(state)}</p>
+      <Purifier purifier={state?.purifier} />
     </div>
   );
 }
