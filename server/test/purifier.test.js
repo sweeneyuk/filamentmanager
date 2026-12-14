@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { mergePurifier, auxConnected } = require('../purifier');
+const { mergePurifier, auxConnected, unknownApsKeys } = require('../purifier');
 
 const CONNECTED_AUX = (1n << 37n).toString(16); // "2000000000"
 
@@ -56,4 +56,21 @@ test('ignores negative or non-integer values', () => {
 test('no purifier data leaves it unknown', () => {
   const p = mergePurifier(null, { mc_percent: 10 });
   assert.strictEqual(p.connected, null);
+});
+
+test('reads the X2D report: type as filter type, no filter usage', () => {
+  // Captured from a live X2D with an E1 attached (2026-12-14).
+  const p = mergePurifier(null, {
+    aux: '2022801004',
+    device: { aps: { cust: { l1: 517, l2: 517, l3: 517, l4: 261, l5: 517, on: 0 }, gear: 15, pm: 3, rpm: 3623, type: 1 } },
+  });
+  assert.strictEqual(p.connected, true);
+  assert.strictEqual(p.gear, 'auto');
+  assert.strictEqual(p.filterType, 1);
+  assert.strictEqual(p.filterUsed, null);
+});
+
+test('lists aps fields it does not read', () => {
+  assert.deepStrictEqual(unknownApsKeys({ device: { aps: { gear: 1, cust: {}, type: 1, life: 80 } } }), ['life']);
+  assert.deepStrictEqual(unknownApsKeys({ mc_percent: 1 }), []);
 });

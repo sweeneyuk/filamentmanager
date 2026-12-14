@@ -128,3 +128,15 @@ def test_no_air_purifier(open_app):
     page = open_app("/", scenario="idle")
     expect(page.get_by_text("Benchy")).to_be_visible()
     expect(page.get_by_role("region", name="Air purifier")).to_have_count(0)
+
+
+def test_air_purifier_without_filter_data(open_app, mock):
+    page = open_app("/")
+    expect(tile(page, "Filter")).to_be_visible()
+    state = {"status": "RUNNING", "stage": "Printing", "name": "Dragon", "progress": 80, "remainingTime": 30,
+             "layerNum": 200, "totalLayerNum": 222}
+    state["purifier"] = {"connected": True, "gearId": 15, "gear": "auto", "pm": 3, "rpm": 3623,
+                         "filterType": 1, "filterUsed": None, "filterTotal": None}
+    mock.emit("print_state_update", {"printer_id": 1, "state": state})
+    expect(tile(page, "Fan")).to_contain_text("3,623 rpm")
+    expect(tile(page, "Filter")).to_have_count(0)

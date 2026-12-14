@@ -9,7 +9,8 @@ const path = require('path');
 const { savePrintFile, loadUsage } = require('./printFile');
 const { settleUsage } = require('./settleUsage');
 const { usageUpTo } = require('./gcodeUsage');
-const { mergePurifier } = require('./purifier');
+const { mergePurifier, unknownApsKeys } = require('./purifier');
+const loggedApsKeys = new Set();
 
 const clients = {}; // printer_id -> mqtt client
 const amsDataMap = {}; // printer_id -> ams data
@@ -125,6 +126,16 @@ const disconnectPrinter = (id) => {
   delete amsDataMap[id];
 };
 
+const FULL_STATUS_INTERVAL_MS = 10 * 60 * 1000;
+
+const requestFullStatus = (client, serial) => {
+  if (!client.connected) return;
+  const request = { pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 } };
+  client.publish(`device/${serial}/request`, JSON.stringify(request), (err) => {
+    if (err) console.warn(`[MQTT] Full status request to ${serial} failed:`, err.message);
+  });
+};
+
 const connectPrinter = (printer) => {
   const { id, ip, serial, access_code, name } = printer;
   
@@ -151,9 +162,15 @@ const connectPrinter = (printer) => {
 
   clients[id] = client;
 
+  // Delta reports leave some fields out (such as the E1 purifier's filter usage),
+  // so ask for a full report now and then. This only reads state; it changes nothing.
+  const fullStatusTimer = setInterval(() => requestFullStatus(client, serial), FULL_STATUS_INTERVAL_MS);
+  client.on('end', () => clearInterval(fullStatusTimer));
+
   client.on('connect', () => {
     console.log(`[MQTT] Connected to printer ${id} (${name}).`);
     client.subscribe(`device/${serial}/report`);
+    requestFullStatus(client, serial);
   });
 
   client.on('message', async (topic, message) => {
@@ -538,6 +555,10 @@ const handlePrintStatus = async (printer, printData) => {
       ctc: (state.raw.device?.ctc || printData.device?.ctc) ? {
         ...(state.raw.device?.ctc || {}),
         ...(printData.device?.ctc || {})
+      } : undefined,
+      aps: (state.raw.device?.aps || printData.device?.aps) ? {
+        ...(state.raw.device?.aps || {}),
+        ...(printData.device?.aps || {})
       } : undefined
     } : undefined;
     state.raw = {
@@ -549,6 +570,11 @@ const handlePrintStatus = async (printer, printData) => {
 
   // E1 air purifier, reported inside the printer's own report (print.device.aps)
   state.purifier = mergePurifier(state.purifier, printData);
+  for (const key of unknownApsKeys(printData)) {
+    if (loggedApsKeys.has(key)) continue;
+    loggedApsKeys.add(key);
+    console.log(`[MQTT ${pid}] Air purifier sent an unread field: ${key}=${JSON.stringify(printData.device.aps[key])}`);
+  }
 
   // Live Telemetry
   if (printData.mc_percent !== undefined) state.progress = printData.mc_percent;
