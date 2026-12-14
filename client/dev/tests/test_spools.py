@@ -171,3 +171,16 @@ def test_socket_delete(open_app, mock):
     expect(page.get_by_role("checkbox", name="Select spool 1")).to_be_visible()
     mock.emit("spool_deleted", {"id": 1})
     expect(page.get_by_role("checkbox", name="Select spool 1")).to_have_count(0)
+
+
+def test_ams_update_keeps_printer_map(open_app, mock):
+    """A live AMS report updates its printer's units, so weight checks still work."""
+    page = open_app("/inventory")
+    page.get_by_role("button", name="Grid view").click()
+    expect(page.get_by_role("button", name="Edit spool 1", exact=True)).to_be_visible()
+    expect(page.get_by_text("Check weight")).to_have_count(0)
+    tagged = {"tray_type": "PLA", "tray_color": "9D2235FF", "tray_uuid": "ABC123", "remain": 20, "tray_weight": 1000}
+    plain = {"tray_type": "PLA", "tray_color": "000000FF"}
+    mock.emit("ams_update", {"printer_id": 1, "ams": [
+        {"id": "0", "tray": [plain, plain, plain, tagged]}]})
+    expect(page.get_by_text("Check weight").first).to_be_visible()
