@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { savePrintFile, loadUsage } = require('./printFile');
 const { settleUsage } = require('./settleUsage');
+const { findTakeoverSource } = require('./takeover');
 const { usageUpTo } = require('./gcodeUsage');
 const { mergePurifier, unknownApsKeys } = require('./purifier');
 const loggedApsKeys = new Set();
@@ -766,65 +767,54 @@ const handlePrintStatus = async (printer, printData) => {
 
       const isActivelyPrinting = (state.progress || 0) > 0 || (state.layerNum || 0) > 0;
 
-      // If the new tray is already assigned to one of the print's slicer slots, this is a normal multi-colour/multi-tool swap
+      // A tray the print already uses is a normal multi-colour/multi-tool swap.
       const mappedSlotTrays = Object.values(state.activeSlotTrays || {});
-      const isNormalSlotSwap = mappedSlotTrays.includes(state.currentTrayId) && mappedSlotTrays.includes(previousFeedingTrayId);
+      const isNormalSlotSwap = mappedSlotTrays.includes(state.currentTrayId);
+      // Otherwise it may be an auto-refill. The tray that ran out is the print's tray holding the same filament,
+      // not necessarily the one feeding just before (on a multi-colour print that is usually another colour).
+      const fromTray = !isNormalSlotSwap && isActivelyPrinting
+        ? findTakeoverSource(state.currentTrayId, mappedSlotTrays, amsDataMap[pid])
+        : null;
+      if (!isNormalSlotSwap && isActivelyPrinting && !fromTray) {
+        console.log(`[MQTT ${pid}] Tray ${state.currentTrayId} is not one this print was mapped to and matches none of its trays; not treating it as a run-out.`);
+      }
 
-      if (!isNormalSlotSwap && isActivelyPrinting) {
+      if (fromTray) {
+        const toTray = state.currentTrayId;
         state.sawRunoutStage = false;
-        db.get('SELECT aa.spool_id, s.total_weight, s.used_weight FROM ams_assignments aa LEFT JOIN spools s ON aa.spool_id = s.id WHERE aa.printer_id = ? AND aa.tray_id = ?', [pid, previousFeedingTrayId], (err, row) => {
-          const knownSpoolId = (row && row.spool_id) || state.initialAssignments?.[previousFeedingTrayId];
-          if (knownSpoolId) {
-            if (!state.runoutSpools) state.runoutSpools = {};
-            state.runoutSpools[previousFeedingTrayId] = knownSpoolId;
-            console.log(`[MQTT ${pid}] Spool ${knownSpoolId} in tray ${previousFeedingTrayId} ran out during auto-refill (depleting spool).`);
-            
-            // Mark the depleted spool as completely used up (used_weight = total_weight)
-            db.run('UPDATE spools SET used_weight = total_weight, last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
-              [state.name, knownSpoolId], () => {
-                broadcastSpoolUpdated(knownSpoolId);
-              });
-
-            if (ioInstance) {
-              ioInstance.emit('spool_runout', {
-                printer_id: pid,
-                tray_id: previousFeedingTrayId,
-                spool_id: knownSpoolId,
-                progress: state.progress
-              });
-            }
+        // Record the takeover now, so the next message already sees the refill tray as one of the print's.
+        console.log(`[MQTT ${pid}] Auto-refill takeover confirmed: from tray ${fromTray} to ${toTray} at ${state.progress}%`);
+        if (!state.takeovers) state.takeovers = [];
+        state.takeovers.push({
+          fromTray,
+          toTray,
+          layer: state.layerNum || 0,
+          progress: state.progress || 0,
+          timestamp: new Date().toISOString()
+        });
+        if (!state.takeoverMap) state.takeoverMap = {};
+        state.takeoverMap[toTray] = fromTray;
+        for (const [slot, tId] of Object.entries(state.activeSlotTrays || {})) {
+          if (tId === fromTray) {
+            state.activeSlotTrays[slot] = toTray;
+            console.log(`[MQTT ${pid}] Auto-refill takeover: slot ${slot} (${fromTray}) taken over by ${toTray}`);
           }
+        }
+        if (ioInstance) {
+          ioInstance.emit('spool_takeover', { printer_id: pid, from_tray: fromTray, to_tray: toTray, progress: state.progress });
+        }
 
-          console.log(`[MQTT ${pid}] Auto-refill takeover confirmed: from tray ${previousFeedingTrayId} to ${state.currentTrayId} at ${state.progress}%`);
-          if (!state.takeovers) state.takeovers = [];
-          state.takeovers.push({
-            fromTray: previousFeedingTrayId,
-            toTray: state.currentTrayId,
-            layer: state.layerNum || 0,
-            progress: state.progress || 0,
-            timestamp: new Date().toISOString()
-          });
-
-          if (!state.takeoverMap) state.takeoverMap = {};
-          state.takeoverMap[state.currentTrayId] = previousFeedingTrayId;
-
-          // Update activeSlotTrays for any slot that was using the previous tray
-          if (state.activeSlotTrays) {
-            for (const [slot, tId] of Object.entries(state.activeSlotTrays)) {
-              if (tId === previousFeedingTrayId) {
-                state.activeSlotTrays[slot] = state.currentTrayId;
-                console.log(`[MQTT ${pid}] Auto-refill takeover: slot ${slot} (${previousFeedingTrayId}) taken over by ${state.currentTrayId}`);
-              }
-            }
-          }
-
+        const printName = state.name;
+        db.get('SELECT spool_id FROM ams_assignments WHERE printer_id = ? AND tray_id = ?', [pid, fromTray], (err, row) => {
+          const knownSpoolId = (row && row.spool_id) || state.initialAssignments?.[fromTray];
+          if (!knownSpoolId) return;
+          if (!state.runoutSpools) state.runoutSpools = {};
+          state.runoutSpools[fromTray] = knownSpoolId;
+          console.log(`[MQTT ${pid}] Spool ${knownSpoolId} in tray ${fromTray} ran out (auto-refill from ${toTray}); marking it empty.`);
+          db.run('UPDATE spools SET used_weight = total_weight, last_used_at = CURRENT_TIMESTAMP, last_print_name = ? WHERE id = ?',
+            [printName, knownSpoolId], () => broadcastSpoolUpdated(knownSpoolId));
           if (ioInstance) {
-            ioInstance.emit('spool_takeover', {
-              printer_id: pid,
-              from_tray: previousFeedingTrayId,
-              to_tray: state.currentTrayId,
-              progress: state.progress
-            });
+            ioInstance.emit('spool_runout', { printer_id: pid, tray_id: fromTray, spool_id: knownSpoolId, progress: state.progress });
           }
         });
       }
