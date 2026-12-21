@@ -11,12 +11,24 @@ const { settleUsage } = require('./settleUsage');
 const { findTakeoverSource } = require('./takeover');
 const { usageUpTo } = require('./gcodeUsage');
 const { mergePurifier, unknownApsKeys } = require('./purifier');
+const { createPrintAlerts, RUNOUT_STAGE } = require('./printAlerts');
+const { sendAlert } = require('./push');
 const loggedApsKeys = new Set();
 
 const clients = {}; // printer_id -> mqtt client
 const amsDataMap = {}; // printer_id -> ams data
 const printStates = {}; // printer_id -> state
 let ioInstance = null;
+
+const alerts = createPrintAlerts({
+  allQuery,
+  getQuery,
+  sendAlert,
+  unitsOf: (pid) => amsDataMap[pid],
+  printerCount: () => Object.keys(printStates).length,
+  onChange: (pid, state) => ioInstance?.emit('print_state_update', { printer_id: pid, state }),
+});
+const logAlertError = (err) => console.error('[ALERTS]', err.message);
 
 const IDLE_STATE = () => ({
   status: 'IDLE',
@@ -47,6 +59,7 @@ const IDLE_STATE = () => ({
   trayProgress: {},
   lastTrackedProgress: 0,
   takeovers: [],
+  spoolWarnings: [],
   currentTrayId: null,
   lastFeedingTrayId: null,
   activeExtruder: 0,
@@ -332,6 +345,13 @@ const resolveTrays = (state, { table, slicer }) => {
   return { trays, confident };
 };
 
+// Trays for the spool check: a guess is only good enough when the print uses one filament.
+const confidentTrays = (state) => {
+  const { trays, confident } = resolveTrays(state, { table: state.usageTable, slicer: null });
+  const filaments = state.usageTable ? Object.keys(state.usageTable.totals || {}).length : (state.predictedWeights || []).length;
+  return Object.fromEntries(Object.entries(trays).filter(([k]) => confident[k] || filaments === 1));
+};
+
 // Store confidently-known trays on the archive so a restart can still settle correctly.
 const persistTrays = async (state) => {
   const archiveId = state.archiveId;
@@ -598,6 +618,7 @@ const handlePrintStatus = async (printer, printData) => {
     }
   }
   if (printData.total_layer_num !== undefined) state.totalLayerNum = printData.total_layer_num;
+  const previousStage = state.stage;
   if (printData.stg_cur !== undefined) {
     state.stage = PRINT_STAGES[printData.stg_cur.toString()] || `Stage ${printData.stg_cur}`;
   }
@@ -816,6 +837,7 @@ const handlePrintStatus = async (printer, printData) => {
           if (ioInstance) {
             ioInstance.emit('spool_runout', { printer_id: pid, tray_id: fromTray, spool_id: knownSpoolId, progress: state.progress });
           }
+          alerts.refilled(printer, state, { fromTray, toTray, spoolId: knownSpoolId }).catch(logAlertError);
         });
       }
 
@@ -824,6 +846,9 @@ const handlePrintStatus = async (printer, printData) => {
   }
 
   // --- Stage 6: Filament Runout Pause Detection ---
+  if (state.stage === RUNOUT_STAGE && previousStage !== RUNOUT_STAGE) {
+    alerts.ranOut(printer, state, state.currentTrayId || state.lastFeedingTrayId).catch(logAlertError);
+  }
   if (printData.stg_cur === 6 || printData.stg_cur === "6") {
     if (state.currentTrayId) {
       console.log(`[MQTT ${pid}] Stage 6: Filament Runout detected on tray ${state.currentTrayId} at ${state.progress}%`);
@@ -1019,7 +1044,7 @@ const handlePrintStatus = async (printer, printData) => {
       maxLayerReached: isMidPrintRecovery ? (state.layerNum || 0) : -1, persistedMaxLayer: undefined,
       rawMappingTrays: [], validMappingTrays: [], activeSlotTrays: {}, initialAssignments: {},
       takeoverMap: {}, runoutSpools: {}, totalGramsDeducted: 0, slotDeductedGrams: {},
-      activeTrays: [], takeovers: [], sawRunoutStage: false,
+      activeTrays: [], takeovers: [], spoolWarnings: [], sawRunoutStage: false,
       lastFeedingTrayId: null, interruptedArchiveId: null, archiveId: null, thumbnailPath: null, _usageReady: null,
     });
     decodeMappingInto();
@@ -1047,6 +1072,7 @@ const handlePrintStatus = async (printer, printData) => {
       broadcastArchiveUpdated(state.archiveId);
     }
     const archiveId = state.archiveId;
+    alerts.printStarted(printer, { known: Boolean(existing) });
 
     const cached = existing ? loadUsage(archiveId) : null;
     if (cached) {
@@ -1081,7 +1107,8 @@ const handlePrintStatus = async (printer, printData) => {
       console.log(`[MQTT ${pid}] ${outcome} with no tracked print; nothing to record.`);
       return;
     }
-    await settleArchive(archiveId, outcome, snap.archiveId === archiveId ? snap : null, { reportedLayer: Number(printData.layer_num) });
+    const settled = await settleArchive(archiveId, outcome, snap.archiveId === archiveId ? snap : null, { reportedLayer: Number(printData.layer_num) });
+    return settled ? { archiveId, outcome, progress: snap.progress } : null;
   };
 
   // The first message after a (re)start already says the print ended: settle what was in progress.
@@ -1111,8 +1138,10 @@ const handlePrintStatus = async (printer, printData) => {
       }
     } else if ((newStatus === 'FINISH' || newStatus === 'FAILED') && state.status !== 'FINISH' && state.status !== 'FAILED') {
       state.status = newStatus;
+      state.spoolWarnings = [];
       try {
-        await endPrint(newStatus);
+        const ended = await endPrint(newStatus);
+        if (ended) alerts.ended(printer, ended).catch(logAlertError);
       } catch (err) {
         console.error(`[MQTT ${pid}] Failed to settle print:`, err.message);
       }
@@ -1131,6 +1160,7 @@ const handlePrintStatus = async (printer, printData) => {
         state.purifier = preservedPurifier;
       }
     } else {
+      if (newStatus === 'PAUSE') alerts.paused(printer, state);
       state.status = newStatus;
     }
   }
@@ -1138,6 +1168,10 @@ const handlePrintStatus = async (printer, printData) => {
   // Force progress to 0% if the print has finished or failed
   if (state.status === 'FINISH' || state.status === 'FAILED') {
     state.progress = 0;
+  }
+
+  if (state.status === 'RUNNING' || state.status === 'PAUSE') {
+    alerts.watchSpools(printer, state, confidentTrays(state));
   }
 
   if (ioInstance) {

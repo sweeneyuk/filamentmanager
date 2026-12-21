@@ -4,12 +4,15 @@ import '@fontsource-variable/figtree'
 import './index.css'
 import './ui/tokens.css'
 import App from './App.jsx'
+import { PUSH_WORKER } from './lib/push.js'
 
-// Force unregister all service workers to prevent stale intercepts
+// Remove service workers from older versions, which could serve a stale app. The alerts worker stays:
+// it caches nothing, and removing it would turn alerts off.
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((registrations) => {
-    for (let registration of registrations) {
-      registration.unregister();
+    for (const registration of registrations) {
+      const worker = registration.active || registration.waiting || registration.installing;
+      if (!worker?.scriptURL.endsWith(PUSH_WORKER)) registration.unregister();
     }
   });
 }

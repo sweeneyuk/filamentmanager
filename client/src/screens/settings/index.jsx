@@ -8,6 +8,7 @@ import Skeleton from '../../ui/Skeleton';
 import LoadError from '../../ui/LoadError';
 import useSettingsForm from './useSettingsForm';
 import PrintersTab from './PrintersTab';
+import AlertsTab from './AlertsTab';
 import IntegrationsTab from './IntegrationsTab';
 import StockTab from './StockTab';
 import SecurityTab from './SecurityTab';
@@ -16,6 +17,7 @@ import './settings.css';
 
 const TABS = [
   { id: 'printers', label: 'Printers' },
+  { id: 'alerts', label: 'Alerts' },
   { id: 'integrations', label: 'Integrations' },
   { id: 'stock', label: 'Stock and preferences' },
   { id: 'security', label: 'Security and sign-in' },
@@ -51,6 +53,7 @@ export default function Settings() {
         {active !== 'printers' && form.status === 'error' && <LoadError message="Could not load settings." onRetry={form.reload} />}
         {active !== 'printers' && form.status === 'ready' && (
           <Card as="form" className="se-form-card" onSubmit={form.save}>
+            {active === 'alerts' && <AlertsTab {...props} />}
             {active === 'integrations' && <IntegrationsTab {...props} />}
             {active === 'stock' && <StockTab {...props} />}
             {active === 'security' && <SecurityTab {...props} />}

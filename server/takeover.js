@@ -36,4 +36,4 @@ function findTakeoverSource(newTray, printTrays, amsList) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-module.exports = { findTakeoverSource };
+module.exports = { findTakeoverSource, trayInfo };

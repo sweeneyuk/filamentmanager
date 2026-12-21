@@ -57,4 +57,4 @@ function settleUsage({ table, slicerWeights, outcome, maxLayer = -1, progress = 
   return { perSpool: {}, source: 'none', total: 0 };
 }
 
-module.exports = { settleUsage };
+module.exports = { settleUsage, trayAtLayer };

@@ -12,6 +12,8 @@ One Node server serves the web app, the API and live printer telemetry, so a sin
 * Live status for one or more Bambu Lab printers: progress, layer, time left, nozzle, bed and chamber temperatures.
 * AMS view with every slot's filament, colour and remaining amount. Tap a slot to change which spool is loaded in it.
 * RFID spools are matched to your inventory automatically by their tag, so two identical black rolls are never mixed up.
+* **Spool warnings**: soon after a print starts, says if a spool won't last until the end and how much it is short.
+* **Alerts** on your phone or computer when a spool will run out or has run out, or a print pauses, fails or finishes. Turn them on per device in Settings, Alerts (needs https).
 * **E1 air purifier** readings when one is connected to the printer: fan mode, air quality (PM), fan speed and filter life left.
 
 ### Inventory

@@ -68,6 +68,7 @@ function getRoute(path, url) {
   const d = data;
   const table = {
     '/api/settings': () => d.settings,
+    '/api/push': () => ({ publicKey: 'BAAB', devices: d.pushDevices }),
     '/api/printers': () => ({ success: true, printers: d.printers }),
     '/api/ams': () => d.ams,
     '/api/ams/assignments': () => d.assignments,
@@ -102,6 +103,12 @@ function postAnswer(method, path, body) {
     return material;
   }
   if (path === '/api/catalog/refresh') return getRoute('/api/catalog/status')();
+  if (path === '/api/push/devices') {
+    data.pushDevices = [{ id: 1, name: body?.name, endpoint: body?.subscription?.endpoint, created_at: '2026-12-21 10:00:00' }];
+    return { success: true };
+  }
+  if (method === 'DELETE' && path.startsWith('/api/push/devices/')) data.pushDevices = [];
+  if (path === '/api/push/test') return { sent: data.pushDevices.length, total: data.pushDevices.length };
   if (path === '/api/chat') return { text: 'Mock reply' };
   if (path === '/api/calculator/parse') {
     return { weights: [{ weight: 50, hex: '#112233' }, { weight: 20, hex: '#ffffff' }], printTimeSeconds: 7200, thumbnailPath: null };

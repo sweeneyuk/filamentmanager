@@ -1,6 +1,7 @@
 import { AlertTriangle, RefreshCcw } from 'lucide-react';
 import FilamentRing from '../../ui/FilamentRing';
 import Readings from './Readings';
+import SpoolWarnings from './SpoolWarnings';
 import { formatMinutes, finishTime } from '../../lib/format.js';
 import { predictedTotal, latestTakeover } from '../../lib/printState.js';
 import { materialLine } from './text';
@@ -62,6 +63,8 @@ export default function PrintHero({ state, printerId, assignments, spools, setti
             </span>
           </div>
         )}
+
+        <SpoolWarnings warnings={state.spoolWarnings} printerId={printerId} spools={spools} settings={settings} />
 
         <dl className="ps-stats">
           <div>

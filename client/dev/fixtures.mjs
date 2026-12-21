@@ -121,7 +121,7 @@ const knowledge = () => [
 
 export function buildScenario(name = 'default') {
   const data = {
-    name,
+    name, pushDevices: [],
     brands: brands(), materials: materials(), spools: spools(), printers: printers(),
     ams: ams(), assignments: assignments(), states: { 1: printingState() },
     settings: settings(), archives: archives(), analytics: analytics(), jobs: jobs(),
@@ -135,6 +135,12 @@ export function buildScenario(name = 'default') {
         status: 'PAUSE', stage: 'Paused (Filament Runout)',
         takeovers: [{ fromTray: '0-0', toTray: '0-3', progress: 40, timestamp: '2026-11-26T11:00:00.000Z' }],
       });
+      break;
+    case 'spool-short':
+      data.states[1].spoolWarnings = [
+        { spoolId: 1, trayId: '0-3', needed: 731, left: 691, short: 40, refillTray: null },
+        { spoolId: 2, trayId: '0-0', needed: 420, left: 400, short: 20, refillTray: '0-1' },
+      ];
       break;
     case 'idle': data.states = { 1: idleState() }; break;
     case 'finished':
@@ -160,4 +166,4 @@ export function buildScenario(name = 'default') {
   return data;
 }
 
-export const SCENARIOS = ['default', 'runout', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
+export const SCENARIOS = ['default', 'runout', 'spool-short', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
