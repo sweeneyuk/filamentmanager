@@ -99,8 +99,7 @@ def test_delete_printer_confirms(open_app, mock):
     assert mock.requests("DELETE") == []
     dialog.get_by_role("button", name="Confirm").click()
     expect(dialog).to_be_hidden()
-    page.wait_for_timeout(200)
-    assert [r["path"] for r in mock.requests("DELETE")] == ["/api/printers/1"]
+    assert [r["path"] for r in mock.wait_for_requests("DELETE")] == ["/api/printers/1"]
 
 
 def test_manual_backup(open_app, mock):

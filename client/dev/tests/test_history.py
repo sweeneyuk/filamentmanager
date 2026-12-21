@@ -101,8 +101,7 @@ def test_delete_one_confirms(open_app, mock):
     assert mock.requests("DELETE") == []
     dialog.get_by_role("button", name="Confirm").click()
     expect(dialog).to_be_hidden()
-    page.wait_for_timeout(200)
-    assert [r["path"] for r in mock.requests("DELETE")] == ["/api/archives/2"]
+    assert [r["path"] for r in mock.wait_for_requests("DELETE")] == ["/api/archives/2"]
 
 
 def test_socket_update_in_open_panel(open_app, mock):

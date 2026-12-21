@@ -22,7 +22,7 @@ def test_followup_prompt_stays_open(open_app, mock):
     expect(weight).to_be_visible()
     weight.get_by_role("button", name="Confirm").click()
     expect(weight).to_be_hidden()
-    posts = mock.requests("POST", "/api/brands")
+    posts = mock.wait_for_requests("POST", "/api/brands")
     assert len(posts) == 1
     assert posts[0]["body"]["name"] == "Acme"
 
