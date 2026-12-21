@@ -89,6 +89,8 @@ The image is published to GitHub Container Registry on every push to `main`.
 
 All data (the SQLite database, print photos, timelapses, sliced files and backups) lives in the mounted `/app/server/data` folder. Schema changes are applied in place when the app starts, so updating is just pulling the new image.
 
+The container starts as root only to hand the data folder's files to a normal user, then runs the app as that user: the folder's owner, or 1000 if root owns the folder. If that user cannot write there, the app runs as root and says so in the log.
+
 ### Cloud mode
 
 With the printer in cloud mode the app still reads live MQTT telemetry, but it cannot start or send prints and some media downloads are not available. That is why each print's sliced file is kept for reprinting and filament use is worked out from G-code. See `docs/superpowers/specs/2026-12-08-gcode-filament-tracking-design.md` for the details.
@@ -102,7 +104,7 @@ Filament Manager is designed to sit behind a reverse proxy on the internet:
 
 ## Development
 
-Node 22 works locally (the Docker image uses Node 20). Each package installs on its own; there is no root `package.json`.
+Node 22 works locally (the Docker image uses Node 24). Each package installs on its own; there is no root `package.json`.
 
 ```bash
 cd server && npm ci && npm test      # server tests

@@ -14,7 +14,7 @@ Filament inventory and print tracking for Bambu Lab printers. One Node server se
 
 ## Commands
 
-Node 22 works locally (the Docker image uses Node 20). Install per package; there is no root `package.json`.
+Node 22 works locally (the Docker image uses Node 24). Install per package; there is no root `package.json`.
 
 ```bash
 cd server && npm ci && npm test          # node --test test/*.test.js
