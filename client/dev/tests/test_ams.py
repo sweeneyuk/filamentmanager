@@ -72,7 +72,7 @@ def test_rename(open_app, mock):
     prompt.get_by_role("textbox").fill("Dry box")
     prompt.get_by_role("button", name="Confirm").click()
     expect(prompt).to_be_hidden()
-    posts = mock.requests("POST", "/api/settings")
+    posts = mock.wait_for_requests("POST", "/api/settings")
     assert [p["body"] for p in posts] == [{"ams_name_1_0": "Dry box"}]
 
 

@@ -71,16 +71,14 @@ def test_delete_confirms(open_app, mock):
     assert mock.requests("DELETE") == []
     dialog.get_by_role("button", name="Confirm").click()
     expect(dialog).to_be_hidden()
-    page.wait_for_timeout(300)
-    assert [r["path"] for r in mock.requests("DELETE")] == ["/api/spools/1"]
+    assert [r["path"] for r in mock.wait_for_requests("DELETE")] == ["/api/spools/1"]
 
 
 def test_archive_from_menu(open_app, mock):
     page = open_app("/inventory")
     page.get_by_role("button", name="More actions for spool 1").click()
     page.get_by_role("menuitem", name="Archive").click()
-    page.wait_for_timeout(300)
-    assert [r["body"] for r in mock.requests("PUT", "/api/spools/1/archive")] == [{"archived": True}]
+    assert [r["body"] for r in mock.wait_for_requests("PUT", "/api/spools/1/archive")] == [{"archived": True}]
 
 
 def test_bulk_location(open_app, mock):
@@ -94,7 +92,7 @@ def test_bulk_location(open_app, mock):
     prompt.get_by_role("textbox").fill("Shelf B")
     prompt.get_by_role("button", name="Confirm").click()
     expect(bar).to_be_hidden()
-    puts = mock.requests("PUT")
+    puts = mock.wait_for_requests("PUT", count=2)
     assert sorted(r["path"] for r in puts) == ["/api/spools/1", "/api/spools/2"]
     assert all(r["body"]["location"] == "Shelf B" for r in puts)
 

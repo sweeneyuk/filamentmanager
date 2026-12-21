@@ -101,8 +101,7 @@ def test_delete_asks_first(open_app, mock):
     assert mock.requests("DELETE") == []
     dialog.get_by_role("button", name="Confirm").click()
     expect(dialog).to_be_hidden()
-    page.wait_for_timeout(200)
-    assert [r["path"] for r in mock.requests("DELETE")] == ["/api/scrapsaver/models/1"]
+    assert [r["path"] for r in mock.wait_for_requests("DELETE")] == ["/api/scrapsaver/models/1"]
 
 
 def test_external_link(open_app):

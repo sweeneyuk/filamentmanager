@@ -44,6 +44,7 @@ The UI follows the Orbit spec: `docs/superpowers/specs/2026-11-26-orbit-ui-desig
 
 - GitHub Actions (`.github/workflows/docker-publish.yml`) builds the Docker image on every push to `main` and publishes `ghcr.io/sweeneyuk/filamentmanager:latest`.
 - The owner runs it on TrueNAS through Komodo, which pulls that image. Data is mounted at `/app/server/data`; never change that path. Schema changes go in `database.js` as additive `ALTER TABLE` steps so the live DB upgrades in place.
+- `.github/workflows/tests.yml` runs the server, client, lint and browser tests on every PR. They must be green before the owner merges.
 - So merging to `main` deploys. **Never push to `main` directly: work on a feature branch and open a PR for the owner to review.**
 
 ## Integrations

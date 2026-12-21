@@ -94,6 +94,16 @@ class Mock:
         return [r for r in found
                 if (method is None or r["method"] == method) and (path is None or r["path"] == path)]
 
+    def wait_for_requests(self, method=None, path=None, count=1, timeout=5):
+        """Like `requests`, but waits until `count` have arrived. Dialogs close before
+        their request is sent, so a closed dialog does not mean the mock has seen it."""
+        deadline = time.time() + timeout
+        while True:
+            found = self.requests(method, path)
+            if len(found) >= count or time.time() > deadline:
+                return found
+            time.sleep(0.05)
+
     def emit(self, event, data):
         _call("POST", "/__emit", {"event": event, "data": data})
 
