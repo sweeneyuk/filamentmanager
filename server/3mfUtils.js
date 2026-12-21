@@ -1,4 +1,4 @@
-const path = require('path');
+const { LIMITS, readEntry } = require('./security');
 
 /**
  * Extracts a thumbnail buffer from an AdmZip instance of a 3MF file.
@@ -36,7 +36,7 @@ function extract3mfThumbnailBuffer(zip, plateNumber = null) {
   for (const thumbPath of thumbnailPaths) {
     const entry = entryNamesLower[thumbPath.toLowerCase()];
     if (entry) {
-      return entry.getData();
+      return readEntry(entry, LIMITS.thumbnail);
     }
   }
 

@@ -2,7 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
 
-const dataDir = path.join(__dirname, 'data');
+const { LIMITS, readEntry } = require('./security');
+
+const dataDir = process.env.FM_DATA_DIR || path.join(__dirname, 'data');
 const backupsDir = path.join(dataDir, 'backups');
 const dbPath = path.join(dataDir, 'filamentmanager.db');
 
@@ -103,6 +105,12 @@ const restoreBackup = (zipPath, db) => {
         return reject(new Error('Invalid backup file: filamentmanager.db not found inside zip.'));
       }
 
+      // Read it first, so a damaged or oversized file is refused while the live database is still open.
+      const data = readEntry(dbEntry, LIMITS.backupDatabase);
+      if (data.subarray(0, 15).toString('latin1') !== 'SQLite format 3') {
+        return reject(new Error('Invalid backup file: it does not contain a SQLite database.'));
+      }
+
       console.log('[Backup] Valid backup file detected. Closing active database connection...');
       
       // Close DB safely before overwriting
@@ -115,7 +123,7 @@ const restoreBackup = (zipPath, db) => {
         console.log('[Backup] Database closed. Extracting backup...');
         try {
           // Extract the db file directly to the data directory, overwriting the existing one
-          zip.extractEntryTo(dbEntry, dataDir, false, true);
+          fs.writeFileSync(dbPath, data);
           console.log('[Backup] Restore complete. Triggering server restart.');
           
           resolve();

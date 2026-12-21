@@ -1,25 +1,26 @@
 const express = require('express');
-const helmet = require('helmet');
 const cors = require('cors');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
-const { db, initDb, populateDefaults } = require('./database');
+const { db, initDb, populateDefaults, allQuery } = require('./database');
 const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = require('./mqtt');
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
 const { redactUrl } = require('./redact');
+const { LIMITS, HA_TOKEN_NEEDED, trustProxySetting, securityHeaders, readEntry, sendsSavedTokenElsewhere, errorHandler } = require('./security');
 const { resolveVariantId } = require('./geminiVariant');
 const http = require('http');
 const { Server } = require('socket.io');
 
 const app = express();
-const port = 3000;
+const port = parseInt(process.env.FM_PORT || '3000', 10);
 
 const server = http.createServer(app);
 
 app.disable('x-powered-by');
+app.set('trust proxy', trustProxySetting());
 
 const customDomain = process.env.DOMAIN 
   ? (process.env.DOMAIN.startsWith('http') ? process.env.DOMAIN : `https://${process.env.DOMAIN}`) 
@@ -82,6 +83,7 @@ io.on('connection', (socket) => {
 });
 
 // Middleware
+app.use(securityHeaders());
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -125,7 +127,10 @@ setInterval(() => autoBackupCheck(db), 60 * 60 * 1000);
 setTimeout(() => autoBackupCheck(db), 5000);
 
 // Set up multer for restore uploads
-const uploadBackup = multer({ dest: path.join(__dirname, 'data', 'temp') });
+const uploadBackup = multer({
+  dest: path.join(process.env.FM_DATA_DIR || path.join(__dirname, 'data'), 'temp'),
+  limits: { fileSize: LIMITS.backupUpload }
+});
 
 // --- Backup Routes ---
 app.get('/api/backups', (req, res) => {
@@ -201,9 +206,17 @@ app.get('/api/settings', (req, res) => {
   });
 });
 
+// Would this request send the saved Home Assistant token to a new address?
+const haTokenNeeded = async (body) => {
+  const rows = await allQuery("SELECT key, value FROM settings WHERE key IN ('ha_url', 'ha_token')");
+  const saved = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  return sendsSavedTokenElsewhere({ savedUrl: saved.ha_url, savedToken: saved.ha_token, newUrl: body.ha_url, newToken: body.ha_token });
+};
+
 // POST /api/settings
-app.post('/api/settings', (req, res) => {
-  const settings = req.body;
+app.post('/api/settings', async (req, res) => {
+  const settings = req.body || {};
+  if (await haTokenNeeded(settings)) return res.status(400).json({ error: HA_TOKEN_NEEDED });
   const protectedKeys = ['jwt_secret'];
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');
@@ -647,55 +660,61 @@ app.post('/api/archives/:id/regenerate-image', async (req, res) => {
         archive.printer_id ? 'SELECT * FROM printers WHERE id = ?' : 'SELECT * FROM printers ORDER BY id ASC LIMIT 1',
         archive.printer_id ? [archive.printer_id] : [],
         async (pErr, printer) => {
-          const absoluteThumbPath = archive.thumbnail_path ? path.join(__dirname, 'data', archive.thumbnail_path.replace(/^\//, '')) : null;
+          try {
+            const absoluteThumbPath = archive.thumbnail_path ? path.join(__dirname, 'data', archive.thumbnail_path.replace(/^\//, '')) : null;
 
-          const triggerAiAndRespond = async (photoPath, relativePath) => {
-            db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [relativePath, id]);
+            const triggerAiAndRespond = async (photoPath, relativePath) => {
+              db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [relativePath, id]);
             
-            // Fix: Always use the relative path to resolve against the data directory for AI analysis
-            const absolutePhotoPath = path.join(__dirname, 'data', relativePath.replace(/^\//, ''));
-            const aiResult = await analyzePrint(absolutePhotoPath, absoluteThumbPath, archive.print_name, archive.duration_seconds || 0);
+              // Fix: Always use the relative path to resolve against the data directory for AI analysis
+              const absolutePhotoPath = path.join(__dirname, 'data', relativePath.replace(/^\//, ''));
+              const aiResult = await analyzePrint(absolutePhotoPath, absoluteThumbPath, archive.print_name, archive.duration_seconds || 0);
             
-            if (aiResult) {
-              db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), id]);
-            }
-            broadcastArchiveUpdated(id);
-            return res.json({ success: true, photo_path: relativePath, ai_analysis: aiResult });
-          };
-
-          if (source === 'live') {
-            if (!printer) return res.status(400).json({ error: 'No printer configured for live snapshot.' });
-            // 1. Try RTSP Snapshot First
-            const rtspPhotoPath = await captureCameraSnapshot(printer, id);
-            if (rtspPhotoPath) {
-              return await triggerAiAndRespond(rtspPhotoPath, rtspPhotoPath);
-            }
-            return res.status(500).json({ error: 'Failed to capture RTSP live snapshot.' });
-          } else {
-            // 2. Fallback: Try to extract from an existing timelapse
-            if (archive.timelapse_path) {
-              const absoluteMp4Path = path.join(__dirname, 'data', archive.timelapse_path.replace(/^\//, ''));
-              const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${id}_photo.jpg`);
-              const extracted = await extractFrameFromMp4(absoluteMp4Path, fallbackPhotoPath);
-              if (extracted) {
-                return await triggerAiAndRespond(extracted, `/media/${id}_photo.jpg`);
+              if (aiResult) {
+                db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), id]);
               }
-            }
+              broadcastArchiveUpdated(id);
+              return res.json({ success: true, photo_path: relativePath, ai_analysis: aiResult });
+            };
 
-            // 3. Fallback: Attempt to download latest MP4 and extract
-            if (printer) {
-              const { downloadLatestTimelapse } = require('./ftp');
-              const paths = await downloadLatestTimelapse(printer, archive.print_name, id);
-              if (paths.localPath) {
+            if (source === 'live') {
+              if (!printer) return res.status(400).json({ error: 'No printer configured for live snapshot.' });
+              // 1. Try RTSP Snapshot First
+              const rtspPhotoPath = await captureCameraSnapshot(printer, id);
+              if (rtspPhotoPath) {
+                return await triggerAiAndRespond(rtspPhotoPath, rtspPhotoPath);
+              }
+              return res.status(500).json({ error: 'Failed to capture RTSP live snapshot.' });
+            } else {
+              // 2. Fallback: Try to extract from an existing timelapse
+              if (archive.timelapse_path) {
+                const absoluteMp4Path = path.join(__dirname, 'data', archive.timelapse_path.replace(/^\//, ''));
                 const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${id}_photo.jpg`);
-                const extracted = await extractFrameFromMp4(paths.localPath, fallbackPhotoPath);
+                const extracted = await extractFrameFromMp4(absoluteMp4Path, fallbackPhotoPath);
                 if (extracted) {
-                  db.run('UPDATE archives SET timelapse_path = ? WHERE id = ?', [paths.timelapsePath, id]);
                   return await triggerAiAndRespond(extracted, `/media/${id}_photo.jpg`);
                 }
               }
+
+              // 3. Fallback: Attempt to download latest MP4 and extract
+              if (printer) {
+                const { downloadLatestTimelapse } = require('./ftp');
+                const paths = await downloadLatestTimelapse(printer, archive.print_name, id);
+                if (paths.localPath) {
+                  const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${id}_photo.jpg`);
+                  const extracted = await extractFrameFromMp4(paths.localPath, fallbackPhotoPath);
+                  if (extracted) {
+                    db.run('UPDATE archives SET timelapse_path = ? WHERE id = ?', [paths.timelapsePath, id]);
+                    return await triggerAiAndRespond(extracted, `/media/${id}_photo.jpg`);
+                  }
+                }
+              }
+              return res.status(500).json({ error: 'Failed to extract frame from timelapse.' });
             }
-            return res.status(500).json({ error: 'Failed to extract frame from timelapse.' });
+          } catch (e) {
+            // Without this a failed snapshot is an unhandled rejection, which stops the server.
+            console.error('[Snapshot] Failed:', e.message);
+            if (!res.headersSent) res.status(500).json({ error: e.message });
           }
         }
       );
@@ -1035,13 +1054,6 @@ app.post('/api/calculator/parse', upload3mf.single('file'), (req, res) => {
     const zip = new AdmZip(req.file.path);
     const zipEntries = zip.getEntries();
     
-    // TEMPORARY DEBUG: Write to file
-    try {
-      const debugFile = path.join(__dirname, '3mf_debug.txt');
-      fs.writeFileSync(debugFile, "ZIP ENTRIES:\n" + zipEntries.map(e => e.entryName).join("\n"));
-      fs.copyFileSync(req.file.path, path.join(__dirname, 'test_hanger.3mf'));
-    } catch(e) {}
-    
     let weights = [];
     let printTimeSeconds = 0;
     
@@ -1051,7 +1063,7 @@ app.post('/api/calculator/parse', upload3mf.single('file'), (req, res) => {
     // First try project_details.json
     if (projectDetailsEntry) {
       try {
-        const data = JSON.parse(projectDetailsEntry.getData().toString('utf8'));
+        const data = JSON.parse(readEntry(projectDetailsEntry, LIMITS.sliceMetadata).toString('utf8'));
         
         let wArr = [];
         let cArr = [];
@@ -1080,7 +1092,7 @@ app.post('/api/calculator/parse', upload3mf.single('file'), (req, res) => {
     
     // If we didn't get weights/time, or just to be safe, check slice_info.config
     if ((weights.length === 0 || printTimeSeconds === 0) && sliceInfoEntry) {
-      const contentStr = sliceInfoEntry.getData().toString('utf8');
+      const contentStr = readEntry(sliceInfoEntry, LIMITS.sliceMetadata).toString('utf8');
       const filamentRegex = /<filament\s+([^>]+)>/gi;
       let match;
       while ((match = filamentRegex.exec(contentStr)) !== null) {
@@ -1140,6 +1152,7 @@ app.post('/api/test/ha', async (req, res) => {
   const { getEnergyRate, getPrinterEnergyUsage } = require('./ha');
   const overrides = req.body || {};
   try {
+    if (await haTokenNeeded(overrides)) return res.status(400).json({ success: false, message: HA_TOKEN_NEEDED });
     const rate = await getEnergyRate(overrides);
     const usage = await getPrinterEnergyUsage(overrides);
     res.json({ success: true, message: `Successfully connected to HA. Rate: ${rate}, Printer Energy: ${usage} kWh` });
@@ -1185,6 +1198,8 @@ app.post('/api/test/bambu', async (req, res) => {
 app.use((req, res) => {
   res.sendFile(path.join(__dirname, '../client/dist/index.html'));
 });
+
+app.use(errorHandler);
 
 server.listen(port, () => {
   console.log(`Backend server running on http://localhost:${port}`);

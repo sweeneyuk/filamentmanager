@@ -34,8 +34,8 @@ export default function useSettingsForm() {
     try {
       await axios.post('/api/settings', settings);
       showAlert('Success', 'Settings saved successfully!');
-    } catch {
-      showAlert('Error', 'Failed to save settings', true);
+    } catch (err) {
+      showAlert('Error', err.response?.data?.error || 'Failed to save settings', true);
     }
     setSaving(false);
   }, [saving, settings, showAlert]);

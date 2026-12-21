@@ -73,6 +73,7 @@ The image is published to GitHub Container Registry on every push to `main`.
        environment:
          - NODE_ENV=production
          - DOMAIN=fm.example.com # Optional: limits CORS to this domain
+         # - TRUST_PROXY=1 # Optional: see Security below
        restart: unless-stopped
    ```
 2. Start it:
@@ -97,7 +98,8 @@ With the printer in cloud mode the app still reads live MQTT telemetry, but it c
 
 Filament Manager is designed to sit behind a reverse proxy on the internet:
 * Every endpoint, including Socket.io telemetry and media, needs a JWT.
-* Login attempts are rate limited.
+* Failed logins are rate limited per visitor. The visitor's address comes from your reverse proxy, which is trusted when it is on a private network. Set `TRUST_PROXY` to a number of hops or to the proxy's address if yours is not, or to `false` if you have no proxy.
+* A content security policy and other browser security headers are on.
 * CORS can be locked to your domain and the Express fingerprint header is off.
 
 ## Development

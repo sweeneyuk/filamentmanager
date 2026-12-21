@@ -6,10 +6,11 @@ const { db } = require('./database');
 const { getJwtSecret, initOidcClient } = require('./auth');
 const rateLimit = require('express-rate-limit');
 
-// Rate limiter for local login and setup (5 requests per 15 minutes)
+// Rate limiter for local login and setup (5 failed tries per visitor per 15 minutes)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
+  skipSuccessfulRequests: true,
   message: { error: 'Too many login attempts, please try again after 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -152,16 +153,8 @@ router.get('/oidc/callback', async (req, res) => {
     res.redirect(`/?token=${token}`);
   } catch (err) {
     console.error('OIDC Callback Error:', err);
-    res.status(500).send(`
-      <div style="font-family: sans-serif; padding: 40px;">
-        <h2 style="color: #ff5555;">OIDC Authentication Failed</h2>
-        <p><strong>Error:</strong> ${err.message}</p>
-        <p><strong>Details:</strong> ${err.stack}</p>
-        <hr />
-        <p>If you see "redirect_uri mismatch", ensure that Authentik's Allowed Redirect URIs exactly matches the URI used in the request.</p>
-        <a href="/login">Return to Login</a>
-      </div>
-    `);
+    // The error text can come from the web address, so it is only ever written to the log.
+    res.redirect('/login?error=' + encodeURIComponent('Single sign-on failed. Try again, or check the server log for the reason.'));
   }
 });
 
