@@ -15,7 +15,7 @@ test.before(async () => {
   });
   await new Promise((r) => issuer.listen(0, '127.0.0.1', r));
   app = await startServer();
-  token = (await app.call('POST', '/api/auth/setup', { body: { username: 'owner', password: 'pw' } })).json.token;
+  token = await app.setup();
   await app.call('POST', '/api/settings', { token, body: {
     oidc_issuer: `http://127.0.0.1:${issuer.address().port}`, oidc_client_id: 'x', oidc_client_secret: 'y',
     ha_url: 'http://127.0.0.1:9', ha_token: 'REAL', ha_rate_entity: 'sensor.rate',
@@ -24,7 +24,8 @@ test.before(async () => {
 test.after(async () => { await app.stop(); issuer.close(); });
 
 test('text from the address never reaches the sign-in error page', async () => {
-  const res = await app.call('GET', `/api/auth/oidc/callback?error=x&error_description=${encodeURIComponent('<img src=x onerror=alert(1)>')}`);
+  const headers = { Cookie: 'fm_oidc=s.n.v' };
+  const res = await app.call('GET', `/api/auth/oidc/callback?state=s&error=x&error_description=${encodeURIComponent('<img src=x onerror=alert(1)>')}`, { headers });
   assert.strictEqual(res.status, 302);
   assert.doesNotMatch(res.headers.get('location') + res.text, /onerror|\.js:/);
 });

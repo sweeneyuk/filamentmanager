@@ -19,9 +19,8 @@ export const SocketProvider = ({ children }) => {
       return;
     }
 
-    const token = localStorage.getItem('token');
     const newSocket = io({
-      auth: { token },
+      auth: (send) => send({ token: localStorage.getItem('token') }), // read on every reconnect, as it can be renewed
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,

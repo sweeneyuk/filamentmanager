@@ -1,10 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
 const { db } = require('./database');
-const { getJwtSecret, initOidcClient } = require('./auth');
+const { authenticateToken, initOidcClient } = require('./auth');
+const { startSession, clearFileCookie, readSession, endAllSessions, readCookie, bearerToken } = require('./session');
+const { isSetupCode } = require('./setupCode');
 const rateLimit = require('express-rate-limit');
+const { generators } = require('openid-client');
 
 // Rate limiter for local login and setup (5 failed tries per visitor per 15 minutes)
 const authLimiter = rateLimit({
@@ -40,19 +42,21 @@ router.get('/setup-check', async (req, res) => {
 
 // Initial Setup
 router.post('/setup', authLimiter, async (req, res) => {
-  const { username, password } = req.body;
+  const { username, password, setup_code: setupCode } = req.body || {};
   if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
 
   try {
     const row = await getQuery("SELECT COUNT(*) as count FROM users");
     if (row.count > 0) return res.status(403).json({ error: 'Setup already complete' });
 
+    if (!isSetupCode(setupCode)) return res.status(401).json({ error: 'That setup code is not right. It is in the server log.' });
+
     const hash = await bcrypt.hash(password, 10);
-    await runQuery("INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, 1)", [username, hash]);
-    
-    // Issue token
-    const secret = await getJwtSecret();
-    const token = jwt.sign({ username, is_admin: 1 }, secret, { expiresIn: '365d' });
+    // One statement, so two setups at the same moment can't both succeed.
+    const added = await runQuery("INSERT INTO users (username, password_hash, is_admin) SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM users)", [username, hash]);
+    if (added.changes === 0) return res.status(403).json({ error: 'Setup already complete' });
+
+    const token = await startSession(req, res, { id: added.lastID, username, is_admin: 1 });
     
     res.json({ success: true, token, user: { username, is_admin: 1 } });
   } catch (err) {
@@ -62,7 +66,7 @@ router.post('/setup', authLimiter, async (req, res) => {
 
 // Local Login
 router.post('/login', authLimiter, async (req, res) => {
-  const { username, password } = req.body;
+  const { username, password } = req.body || {};
   if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
 
   try {
@@ -72,8 +76,7 @@ router.post('/login', authLimiter, async (req, res) => {
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
 
-    const secret = await getJwtSecret();
-    const token = jwt.sign({ id: user.id, username: user.username, is_admin: user.is_admin }, secret, { expiresIn: '365d' });
+    const token = await startSession(req, res, user);
     
     res.json({ success: true, token, user: { username: user.username, is_admin: user.is_admin } });
   } catch (err) {
@@ -81,80 +84,106 @@ router.post('/login', authLimiter, async (req, res) => {
   }
 });
 
-// Verify Token
+// Verify Token. A login in regular use is renewed here, so only unused ones run out.
 router.get('/verify', async (req, res) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return res.json({ valid: false });
-
   try {
-    const secret = await getJwtSecret();
-    jwt.verify(token, secret, (err, user) => {
-      if (err) return res.json({ valid: false });
-      res.json({ valid: true, user });
-    });
+    const session = await readSession(bearerToken(req));
+    if (!session) return res.json({ valid: false });
+    const { id, username, is_admin } = session.user;
+    const token = await startSession(req, res, session.user);
+    res.json({ valid: true, user: { id, username, is_admin }, ...(session.renew ? { token } : {}) });
   } catch (err) {
     res.json({ valid: false });
   }
 });
 
+router.post('/logout', (req, res) => {
+  clearFileCookie(res);
+  res.json({ success: true });
+});
+
+// Cancels every login this user has, on every device.
+router.post('/sign-out-everywhere', authenticateToken, async (req, res) => {
+  await endAllSessions(req.user.id);
+  clearFileCookie(res);
+  req.app.get('io').in(`user:${req.user.id}`).disconnectSockets(true);
+  res.json({ success: true });
+});
+
+const OIDC_COOKIE = 'fm_oidc';
+const OIDC_PATH = '/api/auth/oidc';
+const loginError = (res, message) => res.redirect(`/login?error=${encodeURIComponent(message)}`);
+
+const redirectUriFor = (req) => {
+  const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  return `${protocol}://${host}${OIDC_PATH}/callback`;
+};
+
 // OIDC Login
 router.get('/oidc/login', async (req, res) => {
   try {
-    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-    const host = req.headers['x-forwarded-host'] || req.headers.host;
-    const redirectUri = `${protocol}://${host}/api/auth/oidc/callback`;
+    const redirectUri = redirectUriFor(req);
     console.log('[OIDC] Initiating login with redirect URI:', redirectUri);
     const client = await initOidcClient(redirectUri);
     if (!client) return res.status(400).json({ error: 'OIDC not configured' });
 
+    // One-time values, kept in this browser, that the callback must match.
+    const state = generators.state();
+    const nonce = generators.nonce();
+    const verifier = generators.codeVerifier();
+    res.cookie(OIDC_COOKIE, [state, nonce, verifier].join('.'), {
+      httpOnly: true, sameSite: 'lax', secure: req.secure, path: OIDC_PATH, maxAge: 10 * 60 * 1000,
+    });
     const url = client.authorizationUrl({
       scope: 'openid profile email',
+      state,
+      nonce,
+      code_challenge: generators.codeChallenge(verifier),
+      code_challenge_method: 'S256',
     });
     res.json({ url });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[OIDC] Login could not start:', err);
+    res.status(500).json({ error: 'Single sign-on could not start.' });
   }
 });
+
+// Finds the local account for a single sign-on identity. The first sign-in matches by
+// username and ties the account to that identity; after that only the identity counts.
+async function userForIdentity(claims) {
+  const subject = `${claims.iss}|${claims.sub}`;
+  const linked = await getQuery('SELECT * FROM users WHERE oidc_subject = ?', [subject]);
+  if (linked) return linked;
+  if (!claims.preferred_username) return null;
+  const { changes } = await runQuery('UPDATE users SET oidc_subject = ? WHERE username = ? AND oidc_subject IS NULL', [subject, claims.preferred_username]);
+  return changes ? getQuery('SELECT * FROM users WHERE oidc_subject = ?', [subject]) : null;
+}
 
 // OIDC Callback
 router.get('/oidc/callback', async (req, res) => {
   try {
-    const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-    const host = req.headers['x-forwarded-host'] || req.headers.host;
-    const redirectUri = `${protocol}://${host}/api/auth/oidc/callback`;
+    const [state, nonce, verifier] = (readCookie(req, OIDC_COOKIE) || '').split('.');
+    res.clearCookie(OIDC_COOKIE, { path: OIDC_PATH });
+    if (!state || !nonce || !verifier) return loginError(res, 'That sign-in ran out or was started in another browser. Try again.');
+
+    const redirectUri = redirectUriFor(req);
     console.log('[OIDC] Processing callback for redirect URI:', redirectUri);
-    
     const client = await initOidcClient(redirectUri);
-    if (!client) {
-      return res.status(400).send(`<h2>OIDC Configuration Error</h2><p>Failed to initialize OIDC client. Check your backend logs for "Failed to initialize OIDC Client". Ensure your Issuer URL is reachable from inside the Docker container.</p>`);
-    }
+    if (!client) return loginError(res, 'Single sign-on is not set up, or its server could not be reached.');
 
-    const params = client.callbackParams(req);
-    const checks = { state: params.state }; // Authentik often sends state, we must pass it to verify
-    
-    const tokenSet = await client.callback(redirectUri, params, checks);
-    const claims = tokenSet.claims();
-    
-    // Check if username exists (preferred_username or name or email)
-    const username = claims.preferred_username || claims.nickname || claims.name || claims.email;
-    console.log('[OIDC] Authenticated user:', username);
-    
-    const user = await getQuery("SELECT * FROM users WHERE username = ?", [username]);
-    if (!user) {
-      // User doesn't exist locally, and per user request: "not to create a new user"
-      return res.redirect('/login?error=Access+Denied.+User+does+not+exist+locally.');
-    }
+    const checks = { state, nonce, code_verifier: verifier, response_type: 'code' };
+    const tokenSet = await client.callback(redirectUri, client.callbackParams(req), checks);
+    const user = await userForIdentity(tokenSet.claims());
+    if (!user) return loginError(res, 'Access denied. No local account matches that single sign-on user.');
+    console.log('[OIDC] Authenticated user:', user.username);
 
-    const secret = await getJwtSecret();
-    const token = jwt.sign({ id: user.id, username: user.username, is_admin: user.is_admin }, secret, { expiresIn: '365d' });
-    
-    // Redirect to frontend with token in hash or query
-    res.redirect(`/?token=${token}`);
+    // After the #, so the login is never sent to a server or written to a proxy's log.
+    res.redirect(`/#token=${await startSession(req, res, user)}`);
   } catch (err) {
     console.error('OIDC Callback Error:', err);
     // The error text can come from the web address, so it is only ever written to the log.
-    res.redirect('/login?error=' + encodeURIComponent('Single sign-on failed. Try again, or check the server log for the reason.'));
+    loginError(res, 'Single sign-on failed. Try again, or check the server log for the reason.');
   }
 });
 

@@ -32,7 +32,6 @@ async function load() {
   return { spools: (spools.data || []).filter((s) => s.archived !== 1), settings: settings.data || {}, dynamicRate };
 }
 
-const readToken = () => { try { return localStorage.getItem('token'); } catch { return null; } };
 
 export default function CalculatorScreen() {
   const { showAlert } = useAlert();
@@ -93,7 +92,7 @@ export default function CalculatorScreen() {
     }
   };
 
-  const thumb = mediaUrl(parsed?.thumbnailPath, readToken());
+  const thumb = mediaUrl(parsed?.thumbnailPath);
 
   return (
     <>

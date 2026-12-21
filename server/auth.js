@@ -1,60 +1,37 @@
-const jwt = require('jsonwebtoken');
-const bcrypt = require('bcryptjs');
-const { db } = require('./database');
-const crypto = require('crypto');
+const { db, getQuery } = require('./database');
+const { FILE_COOKIE, readSession, readCookie, bearerToken } = require('./session');
 
-// Generate a random JWT secret if one doesn't exist in settings
-const getJwtSecret = () => {
-  return new Promise((resolve, reject) => {
-    db.get("SELECT value FROM settings WHERE key = 'jwt_secret'", (err, row) => {
-      if (err) return reject(err);
-      if (row && row.value) {
-        resolve(row.value);
-      } else {
-        const secret = crypto.randomBytes(64).toString('hex');
-        db.run("INSERT INTO settings (key, value) VALUES ('jwt_secret', ?)", [secret], (err) => {
-          if (err) return reject(err);
-          resolve(secret);
-        });
-      }
-    });
-  });
-};
+const hasUsers = async () => (await getQuery('SELECT COUNT(*) as count FROM users')).count > 0;
+
+// Pages load these straight from a link or an image, which can't send a login header.
+const isFileRequest = (req) => ['GET', 'HEAD'].includes(req.method)
+  && (req.baseUrl === '/media' || /^\/api\/(archives\/\d+\/file|export\/csv)$/.test(req.baseUrl + req.path));
 
 // Middleware to protect routes
 const authenticateToken = async (req, res, next) => {
-  // Allow public access if no users exist (initial setup phase)
-  db.get("SELECT COUNT(*) as count FROM users", async (err, row) => {
-    if (err) return res.status(500).json({ error: 'Database error' });
-    if (row.count === 0) {
-      // If no users exist, we allow all requests through so the app can function 
-      // or redirect to setup. But we should just pass through and let the frontend 
-      // handle the setup redirect.
-      req.user = null;
-      req.setupRequired = true;
-      return next();
-    }
+  try {
+    if (!(await hasUsers())) return res.status(403).json({ error: 'Setup Required', setupRequired: true });
+    const session = await readSession(bearerToken(req))
+      || (isFileRequest(req) ? await readSession(readCookie(req, FILE_COOKIE), 'files') : null);
+    if (!session) return res.status(401).json({ error: 'Please sign in again.' });
+    req.user = session.user;
+  } catch (err) {
+    console.error('[AUTH]', err.message);
+    return res.status(500).json({ error: 'Authentication error' });
+  }
+  return next();
+};
 
-    const authHeader = req.headers['authorization'];
-    const headerToken = authHeader && authHeader.split(' ')[1];
-    const token = headerToken || req.query.token;
-
-    if (!token) {
-      return res.status(401).json({ error: 'Access denied, token missing' });
-    }
-
-    try {
-      const secret = await getJwtSecret();
-      jwt.verify(token, secret, (err, user) => {
-        if (err) return res.status(403).json({ error: 'Invalid or expired token' });
-        req.user = user;
-        req.setupRequired = false;
-        next();
-      });
-    } catch (err) {
-      res.status(500).json({ error: 'Authentication error' });
-    }
-  });
+// Same check for live updates.
+const authenticateSocket = async (socket, next) => {
+  try {
+    const session = await readSession(socket.handshake.auth?.token);
+    if (!session) return next(new Error('Authentication error: Please sign in again'));
+    socket.join(`user:${session.user.id}`);
+  } catch {
+    return next(new Error('Authentication error'));
+  }
+  return next();
 };
 
 // OpenID Connect Logic
@@ -86,6 +63,7 @@ const initOidcClient = async (redirectUri) => {
 
 module.exports = {
   authenticateToken,
-  getJwtSecret,
+  authenticateSocket,
+  hasUsers,
   initOidcClient
 };

@@ -9,6 +9,7 @@ export default function Login() {
   const { login, setup, setupRequired, ssoConfigured } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [setupCode, setSetupCode] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showLocal, setShowLocal] = useState(false);
@@ -29,7 +30,7 @@ export default function Login() {
     setError('');
     setLoading(true);
     try {
-      const ok = setupRequired ? await setup(username, password) : await login(username, password);
+      const ok = setupRequired ? await setup(username, password, setupCode) : await login(username, password);
       if (!ok) setError(setupRequired ? 'Setup failed. Try again.' : 'Invalid username or password.');
     } catch (err) {
       setError(err.response?.data?.error || 'Authentication failed');
@@ -68,6 +69,11 @@ export default function Login() {
             <Field label="Password">
               <input type="password" autoComplete={setupRequired ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} required />
             </Field>
+            {setupRequired && (
+              <Field label="Setup code" hint="Printed in the server log when the app starts.">
+                <input type="text" autoComplete="off" autoCapitalize="characters" value={setupCode} onChange={(e) => setSetupCode(e.target.value)} required />
+              </Field>
+            )}
             <Button variant="primary" type="submit" busy={loading}>
               {loading ? 'Please wait…' : setupRequired ? 'Complete setup' : 'Login'}
             </Button>

@@ -6,13 +6,13 @@ import { formatDuration } from '../../lib/format.js';
 import { mediaUrl, printFileUrl } from '../../lib/media.js';
 import { statusPill, aiAnalysis, printedAt } from './status';
 
-export default function DetailsPanel({ arch, token, money, onClose }) {
+export default function DetailsPanel({ arch, money, onClose }) {
   const name = arch ? arch.print_name || `Print ${arch.id}` : '';
   const pill = arch ? statusPill(arch.status) : null;
   const ai = arch ? aiAnalysis(arch.ai_analysis) : null;
-  const photo = arch ? mediaUrl(arch.photo_path || arch.thumbnail_path, token) : null;
-  const video = arch ? mediaUrl(arch.timelapse_path, token) : null;
-  const file = arch ? printFileUrl(arch, token) : null;
+  const photo = arch ? mediaUrl(arch.photo_path || arch.thumbnail_path) : null;
+  const video = arch ? mediaUrl(arch.timelapse_path) : null;
+  const file = arch ? printFileUrl(arch) : null;
   const kwh = Number(arch?.energy_kwh) || 0;
   return (
     <SidePanel open={Boolean(arch)} title={name} onClose={onClose}>
