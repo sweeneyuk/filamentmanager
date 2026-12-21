@@ -11,6 +11,31 @@ const hexOf = (tray) => (tray.tray_color ? `#${tray.tray_color.substring(0, 6)}`
 const NEVER_TAGGED = `s.tray_uuid IS NULL AND IFNULL(s.rfid, '') = ''
   AND NOT EXISTS (SELECT 1 FROM spool_rfids r WHERE r.spool_id = s.id)`;
 
+// How long to wait for a roll's tray_uuid before adding a tag we don't know. The tag can be reported
+// first, and it may just be the other side of a roll that already has a record.
+const ROLL_ID_WAIT_MS = 60 * 1000;
+
+// How far apart the printer's remaining % and a record's may be for them to be the same roll.
+const SAME_WEIGHT_PERCENT = 10;
+
+// Remaining % as read by the AMS, or null if it doesn't know (-1; 0 is also sent before it is measured).
+const remainOf = (tray) => (Number(tray.remain) > 0 ? Number(tray.remain) : null);
+const weightGap = (record, remain) => {
+  if (remain === null || !(record.total_weight > 0)) return Infinity;
+  return Math.abs(remain - 100 * (1 - (record.used_weight || 0) / record.total_weight));
+};
+
+// The product line, such as "matte" for a "PLA Matte" tray. Plain and Basic are the same.
+const lineOf = (name) => {
+  const line = String(name || '').trim().toLowerCase();
+  return line === 'basic' ? '' : line;
+};
+const trayLine = (tray) => {
+  const name = String(tray.tray_sub_brands || '').trim();
+  const type = String(tray.tray_type);
+  return lineOf(name.toLowerCase().startsWith(type.toLowerCase()) ? name.slice(type.length) : name);
+};
+
 function createAmsSync({
   getQuery,
   allQuery,
@@ -20,7 +45,10 @@ function createAmsSync({
   onSpoolAdded = () => {},
   onSpoolUpdated = () => {},
   log = console,
+  now = Date.now,
 }) {
+  const waiting = new Map(); // slot -> { tagUid, since } for tags seen without a tray_uuid
+
   // Printer reports arrive faster than they can be written, so all changes run one at a time.
   let queue = Promise.resolve();
   const inTurn = (task) => {
@@ -66,6 +94,15 @@ function createAmsSync({
     return true;
   }
 
+  // True while an unknown tag in this slot should be left alone, in case its tray_uuid is on the way.
+  function stillWaiting(slot, tagUid) {
+    const seen = waiting.get(slot);
+    if (seen?.tagUid === tagUid) return now() - seen.since < ROLL_ID_WAIT_MS;
+    waiting.set(slot, { tagUid, since: now() });
+    log.log(`[AMS] ${slot}: unknown tag ${tagUid} with no tray_uuid yet, waiting for it`);
+    return true;
+  }
+
   async function findRecord(printerId, trayId, tray, tagUid, trayUuid) {
     if (trayUuid) {
       const row = await getQuery('SELECT id FROM spools WHERE tray_uuid = ?', [trayUuid]);
@@ -83,28 +120,49 @@ function createAmsSync({
       if (row && (!trayUuid || !row.tray_uuid || row.tray_uuid === trayUuid)) return { id: row.id, how: 'tag_uid' };
     }
 
+    if (!trayUuid && stillWaiting(`${printerId}/${trayId}`, tagUid)) return { wait: true };
+
     // A record added by hand and chosen for this slot before the tag was read.
     const assigned = await getQuery(`
       SELECT s.id FROM ams_assignments a
       JOIN spools s ON s.id = a.spool_id
       JOIN materials m ON m.id = s.material_id
-      WHERE a.printer_id = ? AND a.tray_id = ? AND m.name = ? AND ${NEVER_TAGGED}
+      WHERE a.printer_id = ? AND a.tray_id = ? AND m.name = ? COLLATE NOCASE AND ${NEVER_TAGGED}
     `, [printerId, trayId, tray.tray_type]);
     if (assigned) return { id: assigned.id, how: 'record already in this slot' };
 
-    // A single matching record added by hand and not yet loaded.
-    const unused = await allQuery(`
-      SELECT s.id FROM spools s
+    // Records of the same filament that aren't loaded and aren't tied to a roll by tray_uuid.
+    const loose = await allQuery(`
+      SELECT s.id, s.subtype, s.total_weight, s.used_weight, (${NEVER_TAGGED}) AS untagged,
+        (SELECT COUNT(*) FROM spool_rfids r WHERE r.spool_id = s.id) AS tags
+      FROM spools s
       JOIN brands b ON s.brand_id = b.id
       JOIN materials m ON s.material_id = m.id
       WHERE (b.name = 'Bambu' OR b.name = 'Bambu Lab')
-        AND m.name = ?
+        AND m.name = ? COLLATE NOCASE
         AND UPPER(s.color) = UPPER(?)
         AND IFNULL(s.archived, 0) = 0
-        AND ${NEVER_TAGGED}
+        AND s.tray_uuid IS NULL
         AND s.id NOT IN (SELECT spool_id FROM ams_assignments WHERE spool_id IS NOT NULL)
+      ORDER BY s.id
     `, [tray.tray_type, hexOf(tray)]);
-    if (unused.length === 1) return { id: unused[0].id, how: 'unused record added by hand' };
+    const remain = remainOf(tray);
+    const line = trayLine(tray);
+    const byWeight = (x, y) => (weightGap(x, remain) - weightGap(y, remain)) || 0; // Infinity - Infinity is NaN
+    const byLine = (x, y) => (lineOf(y.subtype) === line) - (lineOf(x.subtype) === line);
+
+    // Saved before rolls were tracked by tray_uuid, with one side's tag. This may be its other side,
+    // or a new roll of the same filament: only the weight can tell.
+    if (trayUuid) {
+      const [older] = loose
+        .filter((s) => !s.untagged && s.tags < 2 && line.startsWith(lineOf(s.subtype)) && weightGap(s, remain) <= SAME_WEIGHT_PERCENT)
+        .sort((x, y) => byLine(x, y) || byWeight(x, y));
+      if (older) return { id: older.id, how: 'older record of the same filament and weight' };
+    }
+
+    // Added by hand and never loaded. If several fit, they are the same filament, so take the closest.
+    const [unused] = loose.filter((s) => s.untagged).sort((x, y) => byLine(x, y) || byWeight(x, y));
+    if (unused) return { id: unused.id, how: 'unused record added by hand' };
 
     return null;
   }
@@ -114,7 +172,7 @@ function createAmsSync({
     const brandId = brand
       ? brand.id
       : (await runQuery("INSERT INTO brands (name, default_empty_weight) VALUES ('Bambu', 250)")).lastID;
-    const material = await getQuery('SELECT id FROM materials WHERE name = ?', [tray.tray_type]);
+    const material = await getQuery('SELECT id FROM materials WHERE name = ? COLLATE NOCASE', [tray.tray_type]);
     const materialId = material
       ? material.id
       : (await runQuery('INSERT INTO materials (name) VALUES (?)', [tray.tray_type])).lastID;
@@ -150,6 +208,8 @@ function createAmsSync({
     const trayUuid = valid(tray.tray_uuid);
 
     let match = await findRecord(printerId, trayId, tray, tagUid, trayUuid);
+    if (match?.wait) return false;
+    waiting.delete(`${printerId}/${trayId}`);
     const isNew = !match;
     if (isNew) match = { id: await createRecord(tray), how: 'new record' };
 
