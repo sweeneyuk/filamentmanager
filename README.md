@@ -80,7 +80,7 @@ The image is published to GitHub Container Registry on every push to `main`.
    ```bash
    docker compose up -d
    ```
-3. Open `http://localhost:3000` (or your reverse proxy domain) and create the local admin account.
+3. Open `http://localhost:3000` (or your reverse proxy domain) and create the local admin account. It asks for a setup code, which is in the server log (`docker logs filamentmanager`).
 4. In **Settings**, set up:
    * **Printers**: name, IP address, access code and serial number for each printer.
    * **Stock rules**: low stock threshold, AMS weight check and the Bambu store base URL.
@@ -99,9 +99,10 @@ With the printer in cloud mode the app still reads live MQTT telemetry, but it c
 ## Security
 
 Filament Manager is designed to sit behind a reverse proxy on the internet:
-* Every endpoint, including Socket.io telemetry and media, needs a JWT.
+* Every endpoint, including Socket.io telemetry and media, needs a login. Logins run out after 30 days without use, and **Profile > Sign out everywhere** cancels them all.
 * Failed logins are rate limited per visitor. The visitor's address comes from your reverse proxy, which is trusted when it is on a private network. Set `TRUST_PROXY` to a number of hops or to the proxy's address if yours is not, or to `false` if you have no proxy.
 * A content security policy and other browser security headers are on.
+* Single sign-on ties each local account to one identity the first time it is used, by matching usernames. `/?local=true` always offers the local login.
 * CORS can be locked to your domain and the Express fingerprint header is off.
 
 ## Development

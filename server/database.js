@@ -209,6 +209,8 @@ const initDb = () => {
       db.run("ALTER TABLE archives ADD COLUMN filament_trays TEXT", () => {});
       db.run("ALTER TABLE archives ADD COLUMN print_task_id TEXT", () => {});
       db.run("ALTER TABLE ams_assignments ADD COLUMN printer_id INTEGER", () => {});
+      db.run("ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0", () => {});
+      db.run("ALTER TABLE users ADD COLUMN oidc_subject TEXT", () => {});
 
       // Migrations for existing databases
       db.run('ALTER TABLE spools ADD COLUMN archived INTEGER DEFAULT 0', (err) => { /* ignore if exists */ });

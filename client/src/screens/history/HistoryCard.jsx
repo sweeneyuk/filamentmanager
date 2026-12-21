@@ -7,12 +7,12 @@ import { formatDuration } from '../../lib/format.js';
 import { mediaUrl, printFileUrl } from '../../lib/media.js';
 import { statusPill, printedAt } from './status';
 
-export default function HistoryCard({ arch, token, selected, onToggle, onOpen, onView, actions, money }) {
+export default function HistoryCard({ arch, selected, onToggle, onOpen, onView, actions, money }) {
   const name = arch.print_name || `Print ${arch.id}`;
   const pill = statusPill(arch.status);
-  const thumb = mediaUrl(arch.thumbnail_path, token);
-  const photo = mediaUrl(arch.photo_path || arch.thumbnail_path, token);
-  const file = printFileUrl(arch, token);
+  const thumb = mediaUrl(arch.thumbnail_path);
+  const photo = mediaUrl(arch.photo_path || arch.thumbnail_path);
+  const file = printFileUrl(arch);
   return (
     <article className={`hi-card ${selected ? 'is-selected' : ''}`} aria-label={name}>
       <div className="hi-card__media">
@@ -23,7 +23,7 @@ export default function HistoryCard({ arch, token, selected, onToggle, onOpen, o
         <div className="hi-card__media-actions">
           {photo && <Button variant="secondary" icon={ImageIcon} label="View photo" onClick={() => onView({ kind: 'photo', src: photo, name })} />}
           {arch.timelapse_path && (
-            <Button variant="secondary" icon={Play} label="Play timelapse" onClick={() => onView({ kind: 'video', src: mediaUrl(arch.timelapse_path, token), name })} />
+            <Button variant="secondary" icon={Play} label="Play timelapse" onClick={() => onView({ kind: 'video', src: mediaUrl(arch.timelapse_path), name })} />
           )}
           {file && (
             <a className="ui-btn ui-btn--secondary ui-btn--icon" href={file} download aria-label="Download print file" title="Download print file">

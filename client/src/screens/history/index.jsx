@@ -14,8 +14,6 @@ import DetailsPanel from './DetailsPanel';
 import MediaViewer from './MediaViewer';
 import './history.css';
 
-const readToken = () => { try { return localStorage.getItem('token'); } catch { return null; } };
-
 export default function History() {
   const socket = useSocket();
   const { money } = useSettings();
@@ -24,7 +22,6 @@ export default function History() {
   const [selected, setSelected] = useState([]);
   const [openId, setOpenId] = useState(null);
   const [media, setMedia] = useState(null);
-  const token = readToken();
 
   const clearSelection = useCallback(() => setSelected([]), []);
   const actions = useArchiveActions({ reload, clearSelection });
@@ -77,7 +74,6 @@ export default function History() {
             <HistoryCard
               key={arch.id}
               arch={arch}
-              token={token}
               selected={selected.includes(arch.id)}
               onToggle={toggle}
               onOpen={setOpenId}
@@ -89,7 +85,7 @@ export default function History() {
         </div>
       )}
 
-      <DetailsPanel arch={open} token={token} money={money} onClose={() => setOpenId(null)} />
+      <DetailsPanel arch={open} money={money} onClose={() => setOpenId(null)} />
       <MediaViewer media={media} onClose={() => setMedia(null)} />
     </>
   );

@@ -37,11 +37,23 @@ async function startServer(env = {}) {
     if (i > 100) throw new Error(`server did not start:\n${out.log}`);
     await new Promise((r) => setTimeout(r, 100));
   }
+  const setupCode = async () => {
+    for (let i = 0; i < 50; i++) {
+      const found = out.log.match(/setup code: (\S+)/);
+      if (found) return found[1];
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('no setup code in the log');
+  };
+  // Creates the first account and returns its login token.
+  const setup = async (username = 'owner', password = 'pw') => (
+    await call('POST', '/api/auth/setup', { body: { username, password, setup_code: await setupCode() } })
+  ).json.token;
   const stop = () => new Promise((resolve) => {
     child.once('exit', () => { fs.rmSync(dataDir, { recursive: true, force: true }); resolve(); });
     child.kill();
   });
-  return { base, call, stop, child, dataDir, log: () => out.log };
+  return { base, call, setup, setupCode, stop, child, dataDir, log: () => out.log };
 }
 
 module.exports = { startServer, freePort };

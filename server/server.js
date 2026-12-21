@@ -4,7 +4,7 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
-const { db, initDb, populateDefaults, allQuery } = require('./database');
+const { db, initDb, populateDefaults, allQuery, runQuery } = require('./database');
 const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = require('./mqtt');
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
@@ -35,30 +35,11 @@ const io = new Server(server, {
   }
 });
 
-const { getJwtSecret, authenticateToken } = require('./auth');
-const jwt = require('jsonwebtoken');
+const { authenticateToken, authenticateSocket, hasUsers } = require('./auth');
+const { announceSetupCode } = require('./setupCode');
 
-io.use(async (socket, next) => {
-  // Always allow if no users exist (setup mode)
-  db.get("SELECT COUNT(*) as count FROM users", async (err, row) => {
-    if (err) return next(new Error('Database error'));
-    if (row.count === 0) return next();
-
-    const token = socket.handshake.auth?.token;
-    if (!token) return next(new Error('Authentication error: Token missing'));
-
-    try {
-      const secret = await getJwtSecret();
-      jwt.verify(token, secret, (err, user) => {
-        if (err) return next(new Error('Authentication error: Invalid token'));
-        socket.user = user;
-        next();
-      });
-    } catch (err) {
-      next(new Error('Authentication error'));
-    }
-  });
-});
+io.use(authenticateSocket);
+app.set('io', io);
 
 setIo(io);
 setBroadcastIo(io);
@@ -100,20 +81,16 @@ const printersRoutes = require('./printersRoutes');
 app.use('/api/auth', authRoutes);
 
 // Protect all other API routes
-app.use('/api', authenticateToken, (req, res, next) => {
-  if (req.setupRequired) {
-    return res.status(403).json({ error: 'Setup Required', setupRequired: true });
-  }
-  next();
-});
+app.use('/api', authenticateToken);
 
 // Serve React static files in production
 app.use(express.static(path.join(__dirname, '../client/dist')));
 
 // Initialize DB and connect MQTT
-initDb().then(() => {
+initDb().then(async () => {
   populateDefaults();
   connectMqtt();
+  if (!(await hasUsers())) announceSetupCode();
 }).catch(console.error);
 
 // API Endpoints
@@ -217,6 +194,11 @@ const haTokenNeeded = async (body) => {
 app.post('/api/settings', async (req, res) => {
   const settings = req.body || {};
   if (await haTokenNeeded(settings)) return res.status(400).json({ error: HA_TOKEN_NEEDED });
+  if (settings.oidc_issuer !== undefined) {
+    const saved = (await allQuery("SELECT value FROM settings WHERE key = 'oidc_issuer'"))[0]?.value || '';
+    // Accounts are tied to one identity provider, so a new one starts with fresh links.
+    if (saved !== settings.oidc_issuer) await runQuery('UPDATE users SET oidc_subject = NULL');
+  }
   const protectedKeys = ['jwt_secret'];
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');

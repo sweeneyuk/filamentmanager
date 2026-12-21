@@ -30,9 +30,9 @@ def test_open_details(open_app):
     expect(panel).to_contain_text("£0.63")
     expect(panel).to_contain_text("0.120 kWh")
     img = panel.get_by_role("img", name="Photo of Benchy")
-    assert "token=test" in img.get_attribute("src")
+    assert "token" not in img.get_attribute("src")
     video = panel.locator("video")
-    assert "token=test" in video.get_attribute("src")
+    assert "token" not in video.get_attribute("src")
 
 
 def test_select_does_not_open(open_app):
