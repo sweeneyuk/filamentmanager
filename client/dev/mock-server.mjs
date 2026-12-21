@@ -9,6 +9,7 @@
 //   POST /__emit {event,data} emit a socket event to every client
 //   POST /__delay {ms}        delay every API response by ms
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { Server } from 'socket.io';
 import { buildScenario } from './fixtures.mjs';
 import { createRequire } from 'node:module';
@@ -35,6 +36,9 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   'base64',
 );
+
+// A picture to stand in for the printer's camera.
+const CAMERA_FRAME = readFileSync(new URL('../public/pwa-512x512.png', import.meta.url));
 
 const send = (res, status, body, type = 'application/json') => {
   res.writeHead(status, { 'Content-Type': type });
@@ -173,6 +177,11 @@ const server = http.createServer(async (req, res) => {
 
 const io = new Server(server, { cors: { origin: '*' } });
 io.on('connection', (socket) => {
+  socket.on('camera_frame', async (request, reply) => {
+    requests.push({ method: 'SOCKET', path: 'camera_frame', body: request });
+    await new Promise((r) => setTimeout(r, 100));
+    reply(data.cameraError ? { error: data.cameraError } : { number: (request.after || 0) + 1, image: CAMERA_FRAME });
+  });
   for (const [pid, state] of Object.entries(data.states)) {
     socket.emit('print_state_update', { printer_id: Number(pid), state });
   }

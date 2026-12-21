@@ -14,6 +14,7 @@ One Node server serves the web app, the API and live printer telemetry, so a sin
 * RFID spools are matched to your inventory automatically by their tag, so two identical black rolls are never mixed up.
 * **Spool warnings**: soon after a print starts, says if a spool won't last until the end and how much it is short.
 * **Alerts** on your phone or computer when a spool will run out or has run out, or a print pauses, fails or finishes. Turn them on per device in Settings, Alerts (needs https).
+* **Live camera**: the camera button opens the printer's picture in a pop-up. The feed only runs while it is open.
 * **E1 air purifier** readings when one is connected to the printer: fan mode, air quality (PM), fan speed and filter life left.
 
 ### Inventory

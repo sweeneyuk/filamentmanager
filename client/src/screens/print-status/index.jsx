@@ -8,6 +8,7 @@ import Skeleton from '../../ui/Skeleton';
 import LoadError from '../../ui/LoadError';
 import usePrinterData from './usePrinterData';
 import PrinterSection from './PrinterSection';
+import CameraButton from './CameraButton';
 import { phaseOf } from './phase';
 import './print-status.css';
 
@@ -23,7 +24,12 @@ export default function PrintStatus() {
       <PageHeader
         title={single ? single.name : 'Print status'}
         status={phase && <StatusPill tone={phase.tone}>{phase.label}</StatusPill>}
-        actions={<Button variant="outline" icon={RefreshCw} label="Refresh" onClick={reload} />}
+        actions={(
+          <>
+            {single && <CameraButton printer={single} />}
+            <Button variant="outline" icon={RefreshCw} label="Refresh" onClick={reload} />
+          </>
+        )}
       />
       {status === 'loading' && <Skeleton height={260} count={2} />}
       {status === 'error' && <LoadError message="Could not load printer status." onRetry={reload} />}

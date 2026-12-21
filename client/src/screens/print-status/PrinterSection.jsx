@@ -2,6 +2,7 @@ import Card from '../../ui/Card';
 import StatusPill from '../../ui/StatusPill';
 import PrintHero from './PrintHero';
 import IdleCard from './IdleCard';
+import CameraButton from './CameraButton';
 import AmsSection from './AmsSection';
 import { phaseOf } from './phase';
 
@@ -16,6 +17,7 @@ export default function PrinterSection({ printer, data, showHeading }) {
         <div className="ps-printer__head">
           <h2>{printer.name}</h2>
           {phase && <StatusPill tone={phase.tone}>{phase.label}</StatusPill>}
+          <CameraButton printer={printer} />
         </div>
       )}
       {!state && (
