@@ -5,6 +5,7 @@ const { db } = require('./database');
 const { authenticateToken, initOidcClient } = require('./auth');
 const { startSession, clearFileCookie, readSession, endAllSessions, readCookie, bearerToken } = require('./session');
 const { isSetupCode } = require('./setupCode');
+const { removeDevicesOf } = require('./push');
 const rateLimit = require('express-rate-limit');
 const { generators } = require('openid-client');
 
@@ -105,6 +106,7 @@ router.post('/logout', (req, res) => {
 // Cancels every login this user has, on every device.
 router.post('/sign-out-everywhere', authenticateToken, async (req, res) => {
   await endAllSessions(req.user.id);
+  await removeDevicesOf(req.user.id);
   clearFileCookie(res);
   req.app.get('io').in(`user:${req.user.id}`).disconnectSockets(true);
   res.json({ success: true });

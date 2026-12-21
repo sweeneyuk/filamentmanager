@@ -7,7 +7,7 @@ Filament inventory and print tracking for Bambu Lab printers. One Node server se
 - `client/` React 19 + Vite 8 app (JavaScript, no TypeScript). Source in `client/src/`:
   `screens/` one folder per page, `ui/` shared Orbit components, `lib/` pure logic with `*.test.js` beside it, `contexts/`, `hooks/`.
 - `client/dev/` mock API (`mock-server.mjs`, `fixtures.mjs`) and Python Playwright browser tests (`dev/tests/`). `DECISIONS.md` and `CHECKLIST.md` record the Orbit build.
-- `server/` Node (CommonJS) + Express 5 + Socket.io + SQLite (`sqlite3`). Entry `server.js` (one large file with most routes). Key modules: `mqtt.js` printer telemetry, `settleUsage.js` / `gcodeUsage.js` filament deduction, `printFile.js` sliced-file archive, `amsSync.js`, `ha.js` Home Assistant, `ftp.js`, `ai.js` Gemini. Tests in `server/test/`.
+- `server/` Node (CommonJS) + Express 5 + Socket.io + SQLite (`sqlite3`). Entry `server.js` (one large file with most routes). Key modules: `mqtt.js` printer telemetry, `settleUsage.js` / `gcodeUsage.js` filament deduction, `printFile.js` sliced-file archive, `amsSync.js`, `spoolCheck.js` / `printAlerts.js` / `push.js` spool warnings and push alerts, `ha.js` Home Assistant, `ftp.js`, `ai.js` Gemini. Tests in `server/test/`.
 - `streamdeck-plugin/` Stream Deck plugin. Source in `com.sweeneyuk.filamentmanager.sdPlugin/` (plain HTML/JS, `manifest.json`). `python3 build.py` repackages `com.sweeneyuk.filamentmanager.streamDeckPlugin`; rebuild and commit it after changing the plugin.
 - `docs/superpowers/specs/` and `plans/` design specs and plans. Read the matching spec before changing that area.
 - Root `filament.db`, `spools.txt`, `scratch_brands.txt`, `get-log.js`, `server/test-call.js` and similar are old scratch files. Ignore them.

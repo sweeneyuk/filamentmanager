@@ -95,6 +95,7 @@ initDb().then(async () => {
 
 // API Endpoints
 app.use('/api/printers', authenticateToken, printersRoutes);
+app.use('/api/push', require('./pushRoutes'));
 
 const { autoBackupCheck, createBackup, restoreBackup, backupsDir } = require('./backup');
 
@@ -199,7 +200,7 @@ app.post('/api/settings', async (req, res) => {
     // Accounts are tied to one identity provider, so a new one starts with fresh links.
     if (saved !== settings.oidc_issuer) await runQuery('UPDATE users SET oidc_subject = NULL');
   }
-  const protectedKeys = ['jwt_secret'];
+  const protectedKeys = ['jwt_secret', 'vapid_public_key', 'vapid_secret_key'];
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');
     const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');

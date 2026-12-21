@@ -19,6 +19,7 @@
 .se-printers li, .se-backups li { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 16px; border-radius: var(--r-tile); background: var(--raised); }
 .se-printers__text, .se-backups__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .se-printers__text span, .se-backups__text span { font-size: var(--fs-small); }
+.se-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .se-form { display: flex; flex-direction: column; gap: 14px; }
 .se-restoring { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 24px; text-align: center; }
 .se-restoring h2 { margin: 0; }

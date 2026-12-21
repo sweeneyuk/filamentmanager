@@ -7,7 +7,9 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // Only the manifest is used. Any caching worker left from an older version removes itself.
+      injectRegister: null,
+      selfDestroying: true,
       includeAssets: ['pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
         id: '/',
