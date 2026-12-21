@@ -22,21 +22,23 @@ function setup({ printing = false } = {}) {
   const allQuery = async (q, p = []) => { await tick(); return db.prepare(q).all(...p); };
   const runQuery = async (q, p = []) => { await tick(); return { lastID: Number(db.prepare(q).run(...p).lastInsertRowid) }; };
   const errors = [];
+  const clock = { now: 0 };
   const ams = createAmsSync({
     getQuery, allQuery, runQuery,
     isPrinting: () => printing,
+    now: () => clock.now,
     log: { log() {}, error: (...a) => errors.push(a.join(' ')) },
   });
   const spoolIds = () => db.prepare('SELECT id FROM spools ORDER BY id').all().map((r) => r.id);
   const slots = () => Object.fromEntries(db.prepare('SELECT tray_id, spool_id FROM ams_assignments').all().map((r) => [r.tray_id, r.spool_id]));
   const addSpool = (fields = {}) => {
-    const s = { brand_id: 1, material_id: 1, color: '#000000', used_weight: 0, rfid: null, ...fields };
-    const id = Number(db.prepare('INSERT INTO spools(brand_id, material_id, color, used_weight, rfid) VALUES(?,?,?,?,?)')
-      .run(s.brand_id, s.material_id, s.color, s.used_weight, s.rfid).lastInsertRowid);
+    const s = { brand_id: 1, material_id: 1, subtype: null, color: '#000000', total_weight: 1000, used_weight: 0, rfid: null, ...fields };
+    const id = Number(db.prepare('INSERT INTO spools(brand_id, material_id, subtype, color, total_weight, used_weight, rfid) VALUES(?,?,?,?,?,?,?)')
+      .run(s.brand_id, s.material_id, s.subtype, s.color, s.total_weight, s.used_weight, s.rfid).lastInsertRowid);
     if (s.rfid) db.prepare('INSERT INTO spool_rfids(spool_id, rfid) VALUES(?,?)').run(id, s.rfid);
     return id;
   };
-  return { db, ams, errors, spoolIds, slots, addSpool };
+  return { db, ams, errors, clock, spoolIds, slots, addSpool };
 }
 
 // A physical black PETG roll: one tray_uuid, a different tag_uid on each side.
@@ -146,4 +148,82 @@ test('third-party rolls with no tag are left alone', async () => {
   const t = setup();
   await t.ams.sync(1, unit({ tag_uid: '0000000000000000', tray_uuid: '00000000000000000000000000000000', tray_type: 'PETG', tray_color: '000000FF' }));
   assert.deepStrictEqual(t.spoolIds(), []);
+});
+
+const NO_UUID = '00000000000000000000000000000000';
+
+test('a tag reported before the roll ID does not leave an extra record', async () => {
+  const t = setup();
+  await t.ams.sync(1, unit(A.left));
+  const original = t.slots()['0-0'];
+  await t.ams.sync(1, unit());
+  // The other side is read; the roll ID only comes through in a later report.
+  await t.ams.sync(1, unit({ ...A.right, tray_uuid: NO_UUID }));
+  await t.ams.sync(1, unit(A.right));
+  assert.deepStrictEqual(t.spoolIds(), [original]);
+  assert.strictEqual(t.slots()['0-0'], original);
+});
+
+test('a roll whose ID never arrives is still added after a wait', async () => {
+  const t = setup();
+  const noId = unit({ ...A.left, tray_uuid: undefined });
+  await t.ams.sync(1, noId);
+  assert.deepStrictEqual(t.spoolIds(), []);
+  t.clock.now += 61_000;
+  await t.ams.sync(1, noId);
+  assert.strictEqual(t.spoolIds().length, 1);
+});
+
+test('two identical rolls added by hand are both used, with no extra record', async () => {
+  const t = setup();
+  const first = t.addSpool();
+  const second = t.addSpool();
+  await t.ams.sync(1, unit(A.left));
+  await t.ams.sync(1, unit(A.left, B.left));
+  assert.deepStrictEqual(t.spoolIds(), [first, second]);
+  assert.deepStrictEqual(t.slots(), { '0-0': first, '0-1': second });
+});
+
+test('among matching records added by hand, the right line and weight are chosen', async () => {
+  const t = setup();
+  t.addSpool({ subtype: 'Matte', used_weight: 500 });
+  t.addSpool({ subtype: 'HF' });
+  const used = t.addSpool({ subtype: 'HF', used_weight: 520 });
+  await t.ams.sync(1, unit({ ...A.left, tray_sub_brands: 'PETG HF', remain: 50 }));
+  assert.strictEqual(t.slots()['0-0'], used);
+});
+
+test('an older part-used record is kept when its roll is first read from the other side', async () => {
+  const t = setup();
+  const old = t.addSpool({ rfid: 'A-LEFT', used_weight: 400 });
+  await t.ams.sync(1, unit({ ...A.right, remain: 57 }));
+  assert.deepStrictEqual(t.spoolIds(), [old]);
+  await t.ams.sync(1, unit());
+  await t.ams.sync(1, unit({ ...A.left, remain: 57 }));
+  assert.deepStrictEqual(t.spoolIds(), [old]);
+});
+
+test('a new roll does not take an older record with a different weight, or an unknown one', async () => {
+  for (const remain of [100, -1, undefined]) {
+    const t = setup();
+    const old = t.addSpool({ rfid: 'A-LEFT', used_weight: 400 });
+    await t.ams.sync(1, unit({ ...B.left, remain }));
+    assert.strictEqual(t.spoolIds().length, 2);
+    assert.notStrictEqual(t.slots()['0-0'], old);
+  }
+});
+
+test('an older record already seen from both sides is not taken by another roll', async () => {
+  const t = setup();
+  const old = t.addSpool({ rfid: 'A-LEFT', used_weight: 400 });
+  t.db.prepare("INSERT INTO spool_rfids(spool_id, rfid) VALUES(?, 'A-RIGHT')").run(old);
+  await t.ams.sync(1, unit({ ...B.left, remain: 60 }));
+  assert.notStrictEqual(t.slots()['0-0'], old);
+});
+
+test('a new roll does not take an older record of a different line', async () => {
+  const t = setup();
+  const matte = t.addSpool({ rfid: 'A-LEFT', subtype: 'Matte' });
+  await t.ams.sync(1, unit({ ...B.left, tray_sub_brands: 'PETG Basic', remain: 100 }));
+  assert.notStrictEqual(t.slots()['0-0'], matte);
 });
