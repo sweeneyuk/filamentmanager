@@ -118,6 +118,7 @@ const scrapModels = () => [
 ];
 
 const secondCopy = () => ({ connected: false, wasConnected: false, last: null, error: null, job: null, foreign: false, canRestore: false });
+const googleDrive = () => ({ ...secondCopy(), signInError: null, hasClient: false, redirectUri: 'https://fm.example.com/api/google-drive/callback' });
 const COPIED = { connected: true, wasConnected: true, last: '2026-12-22T03:00:00.000Z', files: 312, bytes: 4.2 * 1024 ** 3, canRestore: true, sameDrive: false };
 
 const backups = () => [{ name: 'backup-2026-11-25.zip', size: 204800, time: Date.UTC(2026, 10, 25, 3, 0) }];
@@ -129,7 +130,7 @@ const knowledge = () => [
 
 export function buildScenario(name = 'default') {
   const data = {
-    name, pushDevices: [], secondCopy: secondCopy(),
+    name, pushDevices: [], secondCopy: secondCopy(), googleDrive: googleDrive(),
     brands: brands(), materials: materials(), spools: spools(), printers: printers(),
     ams: ams(), assignments: assignments(), states: { 1: printingState() },
     settings: settings(), archives: archives(), analytics: analytics(), jobs: jobs(),
@@ -157,6 +158,8 @@ export function buildScenario(name = 'default') {
         spool({ id: 8, color: '#ffffff', color_name: 'White' })];
       break;
     case 'copied': data.secondCopy = { ...secondCopy(), ...COPIED, last: new Date(Date.now() - 3600000).toISOString() }; break;
+    case 'drive': data.googleDrive = { ...googleDrive(), ...COPIED, last: new Date(Date.now() - 3600000).toISOString(), account: 'me@example.com', hasClient: true }; break;
+    case 'drive-failed': data.googleDrive = { ...googleDrive(), signInError: 'The Google sign-in was cancelled.', redirectUri: 'http://192.168.1.5:3000/api/google-drive/callback' }; break;
     case 'copy-found': data.secondCopy = { ...secondCopy(), ...COPIED, foreign: true }; break;
     case 'camera-off': data.cameraError = "Can't reach the camera."; break;
     case 'idle': data.states = { 1: idleState() }; break;
@@ -183,4 +186,4 @@ export function buildScenario(name = 'default') {
   return data;
 }
 
-export const SCENARIOS = ['default', 'runout', 'spool-short', 'copied', 'copy-found', 'camera-off', 'shopping', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
+export const SCENARIOS = ['default', 'runout', 'spool-short', 'copied', 'drive', 'drive-failed', 'copy-found', 'camera-off', 'shopping', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];

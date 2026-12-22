@@ -20,6 +20,11 @@ const open = (file) => new Promise((resolve, reject) => {
   const conn = new sqlite3.Database(file, sqlite3.OPEN_READONLY, (err) => (err ? reject(err) : resolve(conn)));
 });
 
+// Work folders left by a backup that was cut short, for example by a restart.
+for (const name of fs.readdirSync(dataDir).filter((n) => /^(snapshot|copying)-\w{6}$/.test(n))) {
+  fs.rmSync(path.join(dataDir, name), { recursive: true, force: true });
+}
+
 /**
  * Zips a snapshot of the live database. The snapshot is taken by SQLite itself, so it is complete
  * even when the app is writing at that moment, and it is checked before it counts as a backup.

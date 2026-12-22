@@ -87,6 +87,7 @@ function getRoute(path, url) {
     '/api/scrapsaver/models': () => d.scrapModels,
     '/api/backups': () => d.backups,
     '/api/second-copy': () => d.secondCopy,
+    '/api/google-drive': () => d.googleDrive,
     '/api/catalog/brands': () => catalogBrands,
     '/api/catalog/lines': () => catalogLines.filter((l) => l.brand.toLowerCase() === String(url?.searchParams.get('brand')).toLowerCase()),
     '/api/catalog/status': () => ({ spoolmandb_fetched_at: '2026-12-12T09:00:00.000Z', next_refresh_at: '2027-01-11T09:00:00.000Z', last_error: null, brands: catalogBrands.length, lines: catalogLines.length, colours: catalogLines.reduce((n, l) => n + (l.colours?.length || 0), 0) }),
@@ -123,6 +124,8 @@ function postAnswer(method, path, body) {
   if (path === '/api/calculator/parse') {
     return { weights: [{ weight: 50, hex: '#112233' }, { weight: 20, hex: '#ffffff' }], printTimeSeconds: 7200, thumbnailPath: null };
   }
+  if (path === '/api/google-drive/connect') return { url: '/settings?tab=backups&google=1' };
+  if (path === '/api/google-drive/disconnect') data.googleDrive = buildScenario().googleDrive;
   if (path === '/api/second-copy/run') {
     data.secondCopy = { ...data.secondCopy, foreign: false, error: null, last: new Date().toISOString() };
     return { success: true };

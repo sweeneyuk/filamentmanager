@@ -10,12 +10,13 @@ const dir = path.join(root, 'second');
 process.env.FM_DATA_DIR = data;
 const { db, initDb, getQuery, runQuery } = require('../database');
 const { createSecondCopy } = require('../secondCopy');
+const { createFolderStore } = require('../copyFolder');
 const { startServer } = require('./helpers/liveServer');
 
 const DAY = 24 * 60 * 60 * 1000;
 let time = Date.now();
 const alerts = [];
-const make = () => createSecondCopy({ getQuery, runQuery, dir, now: () => time, sendAlert: async (type, m) => alerts.push(m.body) });
+const make = () => createSecondCopy({ getQuery, runQuery, store: createFolderStore(dir), now: () => time, sendAlert: async (type, m) => alerts.push(m.body) });
 const put = (base, file, text) => {
   fs.mkdirSync(path.dirname(path.join(base, file)), { recursive: true });
   fs.writeFileSync(path.join(base, file), text);
@@ -53,7 +54,7 @@ test('copies once a day, keeps deleted files for 30 days, and never leaves half 
   await copy.check();
   assert.ok(!has('prints/1.gcode.3mf'));
   assert.ok(!fs.readdirSync(dir, { recursive: true }).some((f) => f.endsWith('.part')));
-  assert.ok(!fs.readdirSync(data).some((f) => f.startsWith('snapshot-')));
+  assert.ok(!fs.readdirSync(data).some((f) => /^(snapshot|copying)-/.test(f)));
 });
 
 test('says so once when copies stop working', async () => {

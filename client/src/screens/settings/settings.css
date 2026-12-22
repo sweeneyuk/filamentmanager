@@ -13,6 +13,9 @@
 .se-radios legend { padding: 0; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-caption); font-weight: 600; }
 .se-radios label { display: inline-flex; align-items: center; gap: 10px; min-height: var(--target); cursor: pointer; }
 .se-radios input { width: 18px; height: 18px; accent-color: var(--accent); }
+.se-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.se-address { display: flex; align-items: center; gap: 4px; margin-top: 6px; padding: 4px 4px 4px 14px; border-radius: var(--r-tile); background: var(--raised); }
+.se-address code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-small); }
 .se-danger { padding: 16px 18px; border-radius: var(--r-tile); background: var(--danger-soft); }
 .se-danger p strong { color: var(--danger); }
 .se-save { display: flex; justify-content: flex-end; padding-top: 16px; border-top: 1px solid var(--track); }

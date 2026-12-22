@@ -75,11 +75,20 @@ app.use((req, res, next) => {
   next();
 });
 
+const { createSecondCopy } = require('./secondCopy');
+const { createGoogleDrive } = require('./googleDrive');
+const { createDriveRoutes } = require('./driveRoutes');
 const authRoutes = require('./authRoutes');
 const printersRoutes = require('./printersRoutes');
 
 // Auth routes (unprotected)
 app.use('/api/auth', authRoutes);
+
+// Full copies: a second folder and Google Drive. Google sends the browser back to an open route.
+const drive = createGoogleDrive({ getQuery, runQuery });
+const driveCopy = createSecondCopy({ getQuery, runQuery, sendAlert, place: 'drive', store: drive.store });
+const driveRoutes = createDriveRoutes({ drive, driveCopy });
+app.use('/api/google-drive', driveRoutes.open);
 
 // Protect all other API routes
 app.use('/api', authenticateToken);
@@ -99,17 +108,17 @@ app.use('/api/printers', authenticateToken, printersRoutes);
 app.use('/api/push', require('./pushRoutes'));
 
 const { autoBackupCheck, createBackup, restoreBackup, backupsDir } = require('./backup');
-const { createSecondCopy } = require('./secondCopy');
 
 // Start auto-backup check interval (runs every 1 hour)
 setInterval(() => autoBackupCheck(db), 60 * 60 * 1000);
 // Check once on startup
 setTimeout(() => autoBackupCheck(db), 5000);
 
-// A full copy in a second folder, once a day (checked every hour).
+// Full copies, once a day (checked every hour). One after the other, to go easy on the disk.
 const secondCopy = createSecondCopy({ getQuery, runQuery, sendAlert });
-setInterval(secondCopy.check, 60 * 60 * 1000);
-setTimeout(secondCopy.check, 60 * 1000);
+const checkCopies = async () => { await secondCopy.check(); await driveCopy.check(); };
+setInterval(checkCopies, 60 * 60 * 1000);
+setTimeout(checkCopies, 60 * 1000);
 
 // Set up multer for restore uploads
 const uploadBackup = multer({
@@ -180,21 +189,27 @@ app.get('/api/backups/download/:filename', (req, res) => {
 });
 
 app.get('/api/second-copy', async (req, res) => res.json(await secondCopy.status()));
+app.use('/api/google-drive', driveRoutes.router);
 
-// Both answer at once; the page follows progress through GET /api/second-copy.
-app.post('/api/second-copy/run', (req, res) => {
-  if (secondCopy.isBusy()) return res.status(409).json({ error: 'A copy is already running.' });
-  if (!secondCopy.isConnected()) return res.status(400).json({ error: 'The backup folder is not connected.' });
-  secondCopy.copy();
-  return res.status(202).json({ success: true });
-});
-
-app.post('/api/second-copy/restore', async (req, res) => {
-  if (secondCopy.isBusy()) return res.status(409).json({ error: 'A copy is already running.' });
-  if (!(await secondCopy.status()).canRestore) return res.status(400).json({ error: 'There is no copy to restore.' });
-  secondCopy.restore(replaceDatabase);
-  return res.status(202).json({ success: true });
-});
+// Both answer at once; the page follows progress through the status above.
+for (const [base, copy, notConnected] of [
+  ['/api/second-copy', secondCopy, 'The backup folder is not connected.'],
+  ['/api/google-drive', driveCopy, 'Google Drive is not connected.'],
+]) {
+  app.post(`${base}/run`, async (req, res) => {
+    if (!await copy.isConnected()) return res.status(400).json({ error: notConnected });
+    if (copy.isBusy()) return res.status(409).json({ error: 'A copy is already running.' });
+    copy.copy();
+    return res.status(202).json({ success: true });
+  });
+  app.post(`${base}/restore`, async (req, res) => {
+    const status = await copy.status();
+    if (secondCopy.isBusy() || driveCopy.isBusy()) return res.status(409).json({ error: 'A copy is already running.' });
+    if (!status.canRestore) return res.status(400).json({ error: status.error || 'There is no copy to restore.' });
+    copy.restore(replaceDatabase);
+    return res.status(202).json({ success: true });
+  });
+}
 
 // GET /api/settings
 app.get('/api/settings', (req, res) => {
@@ -229,7 +244,8 @@ app.post('/api/settings', async (req, res) => {
     // Accounts are tied to one identity provider, so a new one starts with fresh links.
     if (saved !== settings.oidc_issuer) await runQuery('UPDATE users SET oidc_subject = NULL');
   }
-  const protectedKeys = ['jwt_secret', 'vapid_public_key', 'vapid_secret_key', 'second_copy_id', 'second_copy_last'];
+  const protectedKeys = ['jwt_secret', 'vapid_public_key', 'vapid_secret_key', 'second_copy_id', 'second_copy_last',
+    'drive_client_id', 'drive_client_secret', 'drive_refresh_token', 'drive_copy_last'];
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');
     const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');

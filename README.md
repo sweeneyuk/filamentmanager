@@ -44,7 +44,7 @@ One Node server serves the web app, the API and live printer telemetry, so a sin
 * **Home Assistant**: pulls your electricity rate and the printer's energy use for accurate print costs.
 * **Stream Deck plugin** (see below).
 * **OIDC single sign-on** (for example Authentik), alongside a local admin account.
-* A daily full copy of everything (records, photos, timelapses, print files) in a second folder, with one-button restore, plus quick database backups. See [Backups](docs/backups.md).
+* A daily full copy of everything (records, photos, timelapses, print files) in a second folder, Google Drive or both, with one-button restore, plus quick database backups. See [Backups](docs/backups.md).
 
 ### Interface
 * The **Orbit** design: dark theme, Figtree font, built to work on desktop and phone.
@@ -93,7 +93,7 @@ The image is published to GitHub Container Registry on every push to `main`.
    * **Stock rules**: low stock threshold, AMS weight check and the Bambu store base URL.
    * **Integrations**: Gemini API key, Home Assistant URL, token and entity IDs, print costing defaults.
    * **Security**: OIDC issuer URL, client ID and secret for single sign-on.
-   * **Backups**: the full copy's state, automatic backup interval and how many to keep.
+   * **Backups**: home copy and Google Drive, automatic backup interval and how many to keep.
 
 All data (the SQLite database, print photos, timelapses, sliced files and backups) lives in the mounted `/app/server/data` folder. Schema changes are applied in place when the app starts, so updating is just pulling the new image.
 
