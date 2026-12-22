@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const { db } = require('./database');
 const { authenticateToken, initOidcClient } = require('./auth');
 const { startSession, clearFileCookie, readSession, endAllSessions, readCookie, bearerToken } = require('./session');
+const { ownAddress } = require('./security');
 const { isSetupCode } = require('./setupCode');
 const { removeDevicesOf } = require('./push');
 const rateLimit = require('express-rate-limit');
@@ -116,11 +117,7 @@ const OIDC_COOKIE = 'fm_oidc';
 const OIDC_PATH = '/api/auth/oidc';
 const loginError = (res, message) => res.redirect(`/login?error=${encodeURIComponent(message)}`);
 
-const redirectUriFor = (req) => {
-  const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
-  return `${protocol}://${host}${OIDC_PATH}/callback`;
-};
+const redirectUriFor = (req) => ownAddress(req, `${OIDC_PATH}/callback`);
 
 // OIDC Login
 router.get('/oidc/login', async (req, res) => {

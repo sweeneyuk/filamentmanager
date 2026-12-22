@@ -51,6 +51,13 @@ function readEntry(entry, maxBytes) {
   return entry.getData();
 }
 
+// The address this page was opened at, for services that send the browser back here.
+const ownAddress = (req, path) => {
+  const protocol = req.headers['x-forwarded-proto'] || req.protocol;
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  return `${protocol}://${host}${path}`;
+};
+
 const trimUrl = (url) => String(url || '').trim().replace(/\/+$/, '');
 
 // True when a request would send the saved Home Assistant token to a different address.
@@ -77,5 +84,5 @@ function errorHandler(err, req, res, next) {
 }
 
 module.exports = {
-  LIMITS, HA_TOKEN_NEEDED, trustProxySetting, securityHeaders, readEntry, sendsSavedTokenElsewhere, errorHandler,
+  LIMITS, HA_TOKEN_NEEDED, trustProxySetting, securityHeaders, ownAddress, readEntry, sendsSavedTokenElsewhere, errorHandler,
 };

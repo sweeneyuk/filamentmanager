@@ -112,7 +112,7 @@ def test_manual_backup(open_app, mock):
 
 
 def test_full_copy_not_set_up(open_app):
-    panel = tab(open_app("/settings"), "Backups")
+    panel = tab(open_app("/settings"), "Backups").get_by_role("region", name="Home copy")
     expect(panel).to_contain_text("Not set up")
     expect(panel.get_by_role("link", name="How to set up")).to_be_visible()
     expect(panel.get_by_role("button", name="Copy now")).to_have_count(0)
@@ -140,6 +140,41 @@ def test_full_copy_from_an_earlier_setup(open_app, mock):
     assert_no_sideways_scroll(page)
     panel.get_by_role("button", name="Copy now").click()
     expect(panel).to_contain_text("Up to date")
+
+
+def test_connect_google_drive(open_app, mock):
+    page = open_app("/settings?tab=backups")
+    page.get_by_role("button", name="Connect Google Drive").click()
+    dialog = page.get_by_role("dialog", name="Connect Google Drive")
+    expect(dialog).to_contain_text("https://fm.example.com/api/google-drive/callback")
+    dialog.get_by_label("Client ID").fill("1-a.apps.googleusercontent.com")
+    dialog.get_by_label("Client secret").fill("shh")
+    dialog.get_by_label("Client secret").press("Enter")
+    page.wait_for_url("**/settings?tab=backups&google=1")
+    sent = mock.requests("POST", "/api/google-drive/connect")
+    assert [r["body"] for r in sent] == [{"client_id": "1-a.apps.googleusercontent.com", "client_secret": "shh"}]
+    assert mock.requests("POST", "/api/settings") == []
+    expect(page.get_by_role("tab", name="Backups")).to_have_attribute("aria-selected", "true")
+
+
+def test_google_drive_connected(open_app, mock):
+    page = open_app("/settings?tab=backups", scenario="drive")
+    drive = page.get_by_role("region", name="Google Drive")
+    expect(drive).to_contain_text("Up to date")
+    expect(drive).to_contain_text("me@example.com")
+    drive.get_by_role("button", name="Disconnect").click()
+    page.get_by_role("dialog", name="Disconnect Google Drive?").get_by_role("button", name="Confirm").click()
+    expect(drive.get_by_role("button", name="Connect Google Drive")).to_be_visible()
+
+
+def test_google_drive_needs_a_secure_address(open_app):
+    page = open_app("/settings?tab=backups", scenario="drive-failed", width=390, height=844)
+    expect(page.get_by_role("alert")).to_contain_text("cancelled")
+    assert_no_sideways_scroll(page)
+    page.get_by_role("button", name="Connect Google Drive").click()
+    dialog = page.get_by_role("dialog", name="Connect Google Drive")
+    expect(dialog).to_contain_text("https:// address")
+    expect(dialog.get_by_role("button", name="Sign in with Google")).to_be_disabled()
 
 
 def test_restore_rejects_txt(open_app, mock, tmp_path):

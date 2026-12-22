@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Save } from 'lucide-react';
 import PageHeader from '../../ui/shell/PageHeader';
 import Tabs from '../../ui/Tabs';
@@ -26,7 +27,9 @@ const TABS = [
 
 export default function Settings() {
   const form = useSettingsForm();
-  const [active, setActive] = useState('printers');
+  // Links from alerts, and the way back from Google, open a tab directly.
+  const [params] = useSearchParams();
+  const [active, setActive] = useState(TABS.some((t) => t.id === params.get('tab')) ? params.get('tab') : 'printers');
   const [restoring, setRestoring] = useState(false);
   const props = { settings: form.settings, onChange: form.onChange, set: form.set };
 
