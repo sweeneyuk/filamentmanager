@@ -15,6 +15,7 @@ import { formatMoney } from '../../lib/format.js';
 import { filterSpools, sortSpools, loadSortConfig, loadViewMode, lowStockThreshold, driftThreshold } from '../../lib/spools.js';
 import useSpoolData from './useSpoolData';
 import useSpoolActions from './useSpoolActions';
+import { lowFilaments } from '../../lib/shopping.js';
 import { choices } from '../../lib/search.js';
 import { scannedSpoolId } from '../../lib/labels.js';
 import { spoolView, filterViews, NO_FILTERS } from './view';
@@ -65,6 +66,9 @@ export default function Spools() {
   const settings = useMemo(() => data?.settings || {}, [data]);
   const threshold = lowStockThreshold(settings);
 
+  // Spools of filaments that are low even with their spares added up.
+  const lowIds = useMemo(() => new Set(lowFilaments(spools, threshold, settings).flatMap((f) => f.ids)), [spools, threshold, settings]);
+
   // Drop selections for spools that no longer exist.
   useEffect(() => {
     setSelected((ids) => ids.filter((id) => spools.some((s) => s.id === id)));
@@ -77,13 +81,13 @@ export default function Spools() {
   const money = useCallback((v) => formatMoney(v, settings.currency), [settings.currency]);
 
   const allViews = useMemo(() => {
-    const ctx = { threshold, settings, assignments: data?.assignments, printers: data?.printers, ams: data?.ams, driftPct: driftThreshold(settings) };
+    const ctx = { threshold, lowIds, settings, assignments: data?.assignments, printers: data?.printers, ams: data?.ams, driftPct: driftThreshold(settings) };
     return sortSpools(spools, sort).map((s) => spoolView(s, ctx));
-  }, [spools, threshold, sort, settings, data]);
+  }, [spools, threshold, lowIds, sort, settings, data]);
   const tabViews = useMemo(() => {
-    const inTab = new Set(filterSpools(spools, filter, threshold).map((s) => s.id));
+    const inTab = new Set(filterSpools(spools, filter, lowIds).map((s) => s.id));
     return allViews.filter((v) => inTab.has(v.id));
-  }, [allViews, spools, filter, threshold]);
+  }, [allViews, spools, filter, lowIds]);
   const views = useMemo(() => filterViews(tabViews, filters), [tabViews, filters]);
   const viewOf = (id) => allViews.find((v) => v.id === id) || null;
   // Spools hidden by a filter are left out of bulk actions, so nothing unseen is deleted.
@@ -159,7 +163,7 @@ export default function Spools() {
             noun="spools"
             onClear={() => setFilters(NO_FILTERS)}
           />
-          {showStats && <StatsStrip spools={spools} totalConsumed={data.totalConsumed} threshold={threshold} />}
+          {showStats && <StatsStrip spools={spools} totalConsumed={data.totalConsumed} threshold={threshold} lowIds={lowIds} />}
           <BulkBar count={chosen.length} onAction={onBulk} onClear={() => setSelected([])} />
           <div id="sp-list" role="tabpanel" aria-label="Spools" className="sp-list">
             {views.length === 0 && <EmptyState title="No spools found for this filter." />}

@@ -140,3 +140,5 @@
 .sp-scan__facts div { display: flex; justify-content: space-between; gap: 16px; }
 .sp-scan__facts dt { color: var(--muted); }
 .sp-scan__facts dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+
+.sp-flag.is-spare { background: var(--track); color: var(--muted); }

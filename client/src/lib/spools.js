@@ -36,16 +36,15 @@ export function stockState(spool, threshold) {
   return 'ok';
 }
 
-const isLow = (s, threshold) => num(s.total_weight) - num(s.used_weight) < threshold;
-
-export function filterSpools(spools, filter, threshold) {
+/** lowIds: a Set of spool ids whose filament is low, from lib/shopping.js. */
+export function filterSpools(spools, filter, lowIds) {
   const list = spools || [];
   switch (filter) {
     case 'Active': return list.filter((s) => !s.archived);
     case 'Archived': return list.filter((s) => s.archived);
     case 'Used': return list.filter((s) => !s.archived && s.used_weight > 0);
     case 'New': return list.filter((s) => !s.archived && s.used_weight === 0);
-    case 'Low Stock': return list.filter((s) => !s.archived && isLow(s, threshold));
+    case 'Low Stock': return list.filter((s) => !s.archived && lowIds.has(s.id));
     default: return list;
   }
 }

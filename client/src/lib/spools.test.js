@@ -29,7 +29,7 @@ test('stockState', () => {
 })
 test('filterSpools', () => {
   const list = [s(1, 1000, 0), s(2, 1000, 900), s(3, 1000, 100, { archived: 1 }), s(4, 1000, 1000)]
-  const ids = (f) => filterSpools(list, f, 200).map((x) => x.id)
+  const ids = (f) => filterSpools(list, f, new Set([2, 4])).map((x) => x.id)
   assert.deepEqual(ids('Active'), [1, 2, 4])
   assert.deepEqual(ids('Archived'), [3])
   assert.deepEqual(ids('All'), [1, 2, 3, 4])

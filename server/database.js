@@ -232,6 +232,8 @@ const initDb = () => {
       db.run('ALTER TABLE spools ADD COLUMN last_used_at DATETIME', (err) => { /* ignore */ });
       db.run('ALTER TABLE spools ADD COLUMN last_print_name TEXT', (err) => { /* ignore */ });
       db.run('ALTER TABLE spools ADD COLUMN shopify_variant_id TEXT', (err) => { /* ignore */ });
+      db.run('ALTER TABLE spools ADD COLUMN shopping_status TEXT', () => {});
+      db.run('ALTER TABLE spools ADD COLUMN shopping_at DATETIME', () => {});
       db.run('ALTER TABLE spools ADD COLUMN rfid TEXT', (err) => { 
         if (err && !err.message.includes("duplicate column name")) console.error("Migration error (rfid):", err.message); 
       });
