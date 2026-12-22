@@ -29,9 +29,9 @@
 .sp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-small); }
 .sp-table th {
   text-align: left; color: var(--muted); font-size: var(--fs-caption); font-weight: 600;
-  padding: 10px 8px; border-bottom: 1px solid var(--track); white-space: nowrap;
+  padding: 10px 6px; border-bottom: 1px solid var(--track); white-space: nowrap;
 }
-.sp-table td { padding: 6px 8px; border-bottom: 1px solid var(--track); vertical-align: middle; }
+.sp-table td { padding: 6px; border-bottom: 1px solid var(--track); vertical-align: middle; }
 .sp-table tbody tr:last-child td { border-bottom: 0; }
 .sp-table tbody tr { transition: background var(--fast) ease; }
 .sp-table tbody tr:hover { background: var(--raised); }
@@ -39,6 +39,9 @@
 .sp-table tr.is-archived td:not(.sp-check):not(.sp-right) { opacity: .5; }
 .sp-table .sp-check { width: 52px; text-align: center; padding: 0 4px; }
 .sp-right { text-align: right; }
+/* The buttons stay in view when the table is wider than the screen. */
+.sp-table .sp-right { position: sticky; right: 0; background: inherit; }
+.sp-table tr { background: var(--surface); }
 .sp-sort {
   display: inline-flex; align-items: center; gap: 4px; min-height: var(--target); min-width: var(--target); padding: 0 6px; margin: 0 -6px;
   border: 0; border-radius: var(--r-input); background: transparent; color: inherit; font: inherit; cursor: pointer;
@@ -48,7 +51,7 @@
 .sp-sort svg { opacity: .6; }
 .sp-colour { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .sp-location { color: var(--info); }
-.sp-remaining { display: flex; align-items: center; gap: 10px; min-width: 140px; }
+.sp-remaining { display: flex; align-items: center; gap: 8px; min-width: 104px; }
 .sp-remaining .ui-bar { flex: 1; }
 .sp-grams { min-width: 52px; font-weight: 600; }
 .sp-grams.is-out { color: var(--danger); }
@@ -122,3 +125,18 @@
   background: transparent; color: var(--text); font: inherit; font-size: var(--fs-caption); cursor: pointer;
 }
 .sp-hint__chip:hover { background: var(--selected); }
+
+.sp-weigh { display: flex; flex-direction: column; gap: 16px; }
+.sp-weigh p { margin: 0; }
+.sp-weigh__spool { color: var(--muted); }
+.sp-weigh__result { display: flex; flex-direction: column; gap: 4px; min-height: 48px; font-size: var(--fs-small); }
+.sp-weigh__result strong { font-size: var(--fs-reading); }
+.sp-weigh__note { color: var(--warning); font-size: var(--fs-small); }
+.sp-weigh__foot { display: flex; justify-content: flex-end; gap: 10px; }
+
+.sp-scan { display: flex; flex-direction: column; align-items: center; gap: 24px; padding-top: 8px; }
+.sp-scan__grams { font-size: var(--fs-print); font-weight: 700; }
+.sp-scan__facts { align-self: stretch; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.sp-scan__facts div { display: flex; justify-content: space-between; gap: 16px; }
+.sp-scan__facts dt { color: var(--muted); }
+.sp-scan__facts dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }

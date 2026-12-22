@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 import PageHeader from '../../ui/shell/PageHeader';
 import Button from '../../ui/Button';
+import FilterBar from '../../ui/FilterBar';
 import EmptyState from '../../ui/EmptyState';
 import Skeleton from '../../ui/Skeleton';
 import LoadError from '../../ui/LoadError';
 import useResource from '../../hooks/useResource';
 import useSettings from '../../hooks/useSettings';
 import { useSocket } from '../../contexts/SocketContext';
+import { choices } from '../../lib/search.js';
+import { filterPrints, NO_FILTERS, PERIODS } from './filter';
+import { statusPill } from './status';
 import useArchiveActions from './useArchiveActions';
 import HistoryCard from './HistoryCard';
 import DetailsPanel from './DetailsPanel';
@@ -20,6 +24,7 @@ export default function History() {
   const { data, status, reload, setData } = useResource(async () => (await axios.get('/api/archives')).data || []);
   const archives = data || [];
   const [selected, setSelected] = useState([]);
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [openId, setOpenId] = useState(null);
   const [media, setMedia] = useState(null);
 
@@ -45,7 +50,11 @@ export default function History() {
   }, [socket, setData]);
 
   const toggle = (id) => setSelected((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
-  const allSelected = archives.length > 0 && selected.length === archives.length;
+  const shown = filterPrints(archives, filters);
+  // Prints hidden by a filter are left out, so nothing unseen is deleted.
+  const chosen = selected.filter((id) => shown.some((a) => a.id === id));
+  const allSelected = shown.length > 0 && chosen.length === shown.length;
+  const setOne = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
   const open = archives.find((a) => a.id === openId) || null;
 
   return (
@@ -53,14 +62,14 @@ export default function History() {
       <PageHeader title="Print history" />
       <input ref={actions.fileRef} type="file" hidden onChange={(e) => actions.onFile(e.target.files[0])} />
 
-      {selected.length > 0 && (
+      {chosen.length > 0 && (
         <section className="hi-bulk" aria-label="Selected prints">
-          <strong>{selected.length} selected</strong>
+          <strong>{chosen.length} selected</strong>
           <div className="hi-bulk__actions">
-            <Button variant="outline" onClick={() => setSelected(allSelected ? [] : archives.map((a) => a.id))}>
+            <Button variant="outline" onClick={() => setSelected(allSelected ? [] : shown.map((a) => a.id))}>
               {allSelected ? 'Deselect all' : 'Select all'}
             </Button>
-            <Button variant="danger" onClick={() => actions.bulkDelete(selected)}>Delete selected</Button>
+            <Button variant="danger" onClick={() => actions.bulkDelete(chosen)}>Delete selected</Button>
           </div>
         </section>
       )}
@@ -69,8 +78,25 @@ export default function History() {
       {status === 'error' && <LoadError message="Could not load print history." onRetry={reload} />}
       {status === 'ready' && archives.length === 0 && <EmptyState title="No prints archived yet. Finished prints appear here." />}
       {status === 'ready' && archives.length > 0 && (
+        <FilterBar
+          searchLabel="Search prints"
+          search={filters.search}
+          onSearch={setOne('search')}
+          filters={[
+            { label: 'Result', any: 'Any result', value: filters.status, options: choices(archives.map((a) => statusPill(a.status).label)), onChange: setOne('status') },
+            { label: 'Material', any: 'Any material', value: filters.material, options: choices(archives.flatMap((a) => (a.spools_used || []).map((s) => s.material))), onChange: setOne('material') },
+            { label: 'Date', any: 'Any date', value: filters.period, options: PERIODS, onChange: setOne('period') },
+          ]}
+          shown={shown.length}
+          total={archives.length}
+          noun="prints"
+          onClear={() => setFilters(NO_FILTERS)}
+        />
+      )}
+      {status === 'ready' && archives.length > 0 && shown.length === 0 && <EmptyState title="No prints match your search." />}
+      {status === 'ready' && shown.length > 0 && (
         <div className="hi-grid">
-          {archives.map((arch) => (
+          {shown.map((arch) => (
             <HistoryCard
               key={arch.id}
               arch={arch}

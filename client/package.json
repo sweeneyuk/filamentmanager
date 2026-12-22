@@ -16,6 +16,7 @@
     "axios": "^1.18.1",
     "color-namer": "^1.4.0",
     "lucide-react": "^1.21.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-router-dom": "^7.18.0",

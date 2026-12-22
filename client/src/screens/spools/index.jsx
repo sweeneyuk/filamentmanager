@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, FileUp, FileDown, LayoutGrid, List, Plus, ArrowDownUp } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../ui/shell/PageHeader';
 import Button from '../../ui/Button';
+import FilterBar from '../../ui/FilterBar';
 import Menu from '../../ui/Menu';
 import Tabs from '../../ui/Tabs';
 import EmptyState from '../../ui/EmptyState';
@@ -13,7 +15,12 @@ import { formatMoney } from '../../lib/format.js';
 import { filterSpools, sortSpools, loadSortConfig, loadViewMode, lowStockThreshold, driftThreshold } from '../../lib/spools.js';
 import useSpoolData from './useSpoolData';
 import useSpoolActions from './useSpoolActions';
-import { spoolView } from './view';
+import { choices } from '../../lib/search.js';
+import { scannedSpoolId } from '../../lib/labels.js';
+import { spoolView, filterViews, NO_FILTERS } from './view';
+import WeighDialog from './WeighDialog';
+import LabelsDialog from './LabelsDialog';
+import SpoolPanel from './SpoolPanel';
 import StatsStrip from './StatsStrip';
 import BulkBar from './BulkBar';
 import SpoolTable from './SpoolTable';
@@ -39,11 +46,16 @@ export default function Spools() {
   const { data, status, reload } = useSpoolData();
   const isPhone = useMediaQuery(PHONE);
   const [filter, setFilter] = useState('Active');
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [viewMode, setViewMode] = useState(() => loadViewMode(store.get('fm_view_mode')));
   const [sort, setSort] = useState(() => loadSortConfig(store.get('fm_sort_config')));
   const [showStats, setShowStats] = useState(false);
   const [selected, setSelected] = useState([]);
   const [modal, setModal] = useState({ open: false, spool: null });
+  const [weighId, setWeighId] = useState(null);
+  const [labelIds, setLabelIds] = useState([]);
+  const [params, setParams] = useSearchParams();
+  const scannedId = scannedSpoolId(params);
   const fileRef = useRef(null);
 
   useEffect(() => { store.set('fm_view_mode', viewMode); }, [viewMode]);
@@ -64,17 +76,29 @@ export default function Spools() {
   const actions = useSpoolActions({ spools, settings, reload, clearSelection });
   const money = useCallback((v) => formatMoney(v, settings.currency), [settings.currency]);
 
-  const views = useMemo(() => {
+  const allViews = useMemo(() => {
     const ctx = { threshold, settings, assignments: data?.assignments, printers: data?.printers, ams: data?.ams, driftPct: driftThreshold(settings) };
-    return sortSpools(filterSpools(spools, filter, threshold), sort).map((s) => spoolView(s, ctx));
-  }, [spools, filter, threshold, sort, settings, data]);
+    return sortSpools(spools, sort).map((s) => spoolView(s, ctx));
+  }, [spools, threshold, sort, settings, data]);
+  const tabViews = useMemo(() => {
+    const inTab = new Set(filterSpools(spools, filter, threshold).map((s) => s.id));
+    return allViews.filter((v) => inTab.has(v.id));
+  }, [allViews, spools, filter, threshold]);
+  const views = useMemo(() => filterViews(tabViews, filters), [tabViews, filters]);
+  const viewOf = (id) => allViews.find((v) => v.id === id) || null;
+  // Spools hidden by a filter are left out of bulk actions, so nothing unseen is deleted.
+  const chosen = selected.filter((id) => views.some((v) => v.id === id));
+  const setOne = (key) => (value) => setFilters((f) => ({ ...f, [key]: value }));
 
   const onSort = (key) => setSort((cur) => ({ key, direction: cur.key === key && cur.direction === 'asc' ? 'desc' : 'asc' }));
   const onToggle = (id) => setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   const onToggleAll = (checked) => setSelected(checked ? views.map((v) => v.id) : []);
   const onEdit = (spool) => setModal({ open: true, spool });
 
-  const common = { views, selected, onToggle, actions, onEdit };
+  const rowActions = { ...actions, weigh: (spool) => setWeighId(spool.id), printLabel: (spool) => setLabelIds([spool.id]) };
+  const onBulk = (action) => (action === 'labels' ? setLabelIds(chosen) : actions.bulk(action, chosen));
+
+  const common = { views, selected: chosen, onToggle, actions: rowActions, onEdit };
 
   return (
     <>
@@ -121,8 +145,22 @@ export default function Spools() {
               {showStats ? 'Hide stats' : 'Show stats'}
             </Button>
           </div>
+          <FilterBar
+            searchLabel="Search spools"
+            search={filters.search}
+            onSearch={setOne('search')}
+            filters={[
+              { label: 'Material', any: 'Any material', value: filters.material, options: choices(allViews.map((v) => v.spool.material_name)), onChange: setOne('material') },
+              { label: 'Brand', any: 'Any brand', value: filters.brand, options: choices(allViews.map((v) => v.spool.brand_name)), onChange: setOne('brand') },
+              { label: 'Location', any: 'Any location', value: filters.location, options: choices(allViews.map((v) => v.location)), onChange: setOne('location') },
+            ]}
+            shown={views.length}
+            total={tabViews.length}
+            noun="spools"
+            onClear={() => setFilters(NO_FILTERS)}
+          />
           {showStats && <StatsStrip spools={spools} totalConsumed={data.totalConsumed} threshold={threshold} />}
-          <BulkBar count={selected.length} onAction={(a) => actions.bulk(a, selected)} onClear={() => setSelected([])} />
+          <BulkBar count={chosen.length} onAction={onBulk} onClear={() => setSelected([])} />
           <div id="sp-list" role="tabpanel" aria-label="Spools" className="sp-list">
             {views.length === 0 && <EmptyState title="No spools found for this filter." />}
             {views.length > 0 && viewMode === 'grid' && <SpoolGrid {...common} />}
@@ -136,6 +174,15 @@ export default function Spools() {
         </>
       )}
 
+      <SpoolPanel
+        id={status === 'ready' ? scannedId : null}
+        view={viewOf(scannedId)}
+        actions={rowActions}
+        onEdit={onEdit}
+        onClose={() => setParams({}, { replace: true })}
+      />
+      <WeighDialog view={viewOf(weighId)} onSaved={reload} onClose={() => setWeighId(null)} />
+      <LabelsDialog views={allViews.filter((v) => labelIds.includes(v.id))} onClose={() => setLabelIds([])} />
       <SpoolForm
         open={modal.open}
         spool={modal.spool}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { rememberPage } from '../../lib/returnTo.js';
 import { useAuth } from '../../contexts/AuthContext';
 import Field from '../../ui/Field';
 import Button from '../../ui/Button';
@@ -43,7 +44,10 @@ export default function Login() {
     try {
       const res = await fetch('/api/auth/oidc/login');
       const data = await res.json();
-      if (data.url) window.location.href = data.url;
+      if (data.url) {
+        rememberPage();
+        window.location.href = data.url;
+      }
       else setError(data.error || 'SSO Login Failed');
     } catch {
       setError('SSO Login Failed');
