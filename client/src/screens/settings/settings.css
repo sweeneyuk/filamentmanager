@@ -7,7 +7,8 @@
 .se-section__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .se-section__head > div { display: flex; flex-direction: column; gap: 4px; }
 .se-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px 16px; }
-.se-grid a { color: var(--accent-text); }
+.se-grid a, .se-link { color: var(--accent-text); }
+.se-link { display: inline-flex; align-items: center; min-height: var(--target); }
 .se-radios { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .se-radios legend { padding: 0; margin-bottom: 6px; color: var(--muted); font-size: var(--fs-caption); font-weight: 600; }
 .se-radios label { display: inline-flex; align-items: center; gap: 10px; min-height: var(--target); cursor: pointer; }

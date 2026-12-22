@@ -4,7 +4,8 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const AdmZip = require('adm-zip');
-const { db, initDb, populateDefaults, allQuery, runQuery } = require('./database');
+const { db, initDb, populateDefaults, allQuery, getQuery, runQuery } = require('./database');
+const { sendAlert } = require('./push');
 const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = require('./mqtt');
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
@@ -98,11 +99,17 @@ app.use('/api/printers', authenticateToken, printersRoutes);
 app.use('/api/push', require('./pushRoutes'));
 
 const { autoBackupCheck, createBackup, restoreBackup, backupsDir } = require('./backup');
+const { createSecondCopy } = require('./secondCopy');
 
 // Start auto-backup check interval (runs every 1 hour)
 setInterval(() => autoBackupCheck(db), 60 * 60 * 1000);
 // Check once on startup
 setTimeout(() => autoBackupCheck(db), 5000);
+
+// A full copy in a second folder, once a day (checked every hour).
+const secondCopy = createSecondCopy({ getQuery, runQuery, sendAlert });
+setInterval(secondCopy.check, 60 * 60 * 1000);
+setTimeout(secondCopy.check, 60 * 1000);
 
 // Set up multer for restore uploads
 const uploadBackup = multer({
@@ -129,14 +136,20 @@ app.get('/api/backups', (req, res) => {
   }
 });
 
-app.post('/api/backups/manual', (req, res) => {
+app.post('/api/backups/manual', async (req, res) => {
   try {
-    const filename = createBackup();
+    const filename = await createBackup();
     res.json({ success: true, filename });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+
+// The current database is kept as an ordinary backup first, in case the wrong one was picked.
+const replaceDatabase = async (zipPath) => {
+  await createBackup().catch((err) => console.error('[Backup] Could not keep the current database:', err.message));
+  return restoreBackup(zipPath, db);
+};
 
 app.post('/api/backups/restore', uploadBackup.single('backup'), async (req, res) => {
   if (!req.file) {
@@ -144,7 +157,7 @@ app.post('/api/backups/restore', uploadBackup.single('backup'), async (req, res)
   }
   
   try {
-    await restoreBackup(req.file.path, db);
+    await replaceDatabase(req.file.path);
     // Delete temp file (though it gets overwritten or we restart anyway)
     fs.unlinkSync(req.file.path);
     res.json({ success: true, message: 'Restore complete. Server restarting.' });
@@ -166,6 +179,22 @@ app.get('/api/backups/download/:filename', (req, res) => {
   res.download(filePath);
 });
 
+app.get('/api/second-copy', async (req, res) => res.json(await secondCopy.status()));
+
+// Both answer at once; the page follows progress through GET /api/second-copy.
+app.post('/api/second-copy/run', (req, res) => {
+  if (secondCopy.isBusy()) return res.status(409).json({ error: 'A copy is already running.' });
+  if (!secondCopy.isConnected()) return res.status(400).json({ error: 'The backup folder is not connected.' });
+  secondCopy.copy();
+  return res.status(202).json({ success: true });
+});
+
+app.post('/api/second-copy/restore', async (req, res) => {
+  if (secondCopy.isBusy()) return res.status(409).json({ error: 'A copy is already running.' });
+  if (!(await secondCopy.status()).canRestore) return res.status(400).json({ error: 'There is no copy to restore.' });
+  secondCopy.restore(replaceDatabase);
+  return res.status(202).json({ success: true });
+});
 
 // GET /api/settings
 app.get('/api/settings', (req, res) => {
@@ -200,7 +229,7 @@ app.post('/api/settings', async (req, res) => {
     // Accounts are tied to one identity provider, so a new one starts with fresh links.
     if (saved !== settings.oidc_issuer) await runQuery('UPDATE users SET oidc_subject = NULL');
   }
-  const protectedKeys = ['jwt_secret', 'vapid_public_key', 'vapid_secret_key'];
+  const protectedKeys = ['jwt_secret', 'vapid_public_key', 'vapid_secret_key', 'second_copy_id', 'second_copy_last'];
   db.serialize(() => {
     db.run('BEGIN TRANSACTION');
     const stmt = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');

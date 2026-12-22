@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const AdmZip = require('adm-zip');
+const sqlite3 = require('sqlite3');
 
 const { LIMITS, readEntry } = require('./security');
 
@@ -12,23 +13,49 @@ if (!fs.existsSync(backupsDir)) {
   fs.mkdirSync(backupsDir, { recursive: true });
 }
 
+const run = (conn, method, ...args) => new Promise((resolve, reject) => {
+  conn[method](...args, (err, result) => (err ? reject(err) : resolve(result)));
+});
+const open = (file) => new Promise((resolve, reject) => {
+  const conn = new sqlite3.Database(file, sqlite3.OPEN_READONLY, (err) => (err ? reject(err) : resolve(conn)));
+});
+
+/**
+ * Zips a snapshot of the live database. The snapshot is taken by SQLite itself, so it is complete
+ * even when the app is writing at that moment, and it is checked before it counts as a backup.
+ * @param {string} zipPath Where to write the zip.
+ */
+const zipDatabase = async (zipPath) => {
+  if (!fs.existsSync(dbPath)) throw new Error('Database file not found.');
+  const work = fs.mkdtempSync(path.join(dataDir, 'snapshot-'));
+  try {
+    const snapshot = path.join(work, 'filamentmanager.db');
+    const live = await open(dbPath);
+    try {
+      live.configure('busyTimeout', 10000);
+      await run(live, 'run', 'VACUUM INTO ?', [snapshot]);
+    } finally { await run(live, 'close'); }
+    const copy = await open(snapshot);
+    try {
+      const { quick_check: result } = await run(copy, 'get', 'PRAGMA quick_check');
+      if (result !== 'ok') throw new Error(`The database is damaged: ${result}`);
+    } finally { await run(copy, 'close'); }
+    const zip = new AdmZip();
+    zip.addLocalFile(snapshot);
+    zip.writeZip(zipPath);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+};
+
 /**
  * Creates a zip backup of the database.
- * @returns {string} The filename of the created backup.
+ * @returns {Promise<string>} The filename of the created backup.
  */
-const createBackup = () => {
-  if (!fs.existsSync(dbPath)) {
-    throw new Error('Database file not found.');
-  }
-
+const createBackup = async () => {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupFilename = `backup_${timestamp}.zip`;
-  const backupPath = path.join(backupsDir, backupFilename);
-
-  const zip = new AdmZip();
-  zip.addLocalFile(dbPath);
-  zip.writeZip(backupPath);
-
+  await zipDatabase(path.join(backupsDir, backupFilename));
   return backupFilename;
 };
 
@@ -62,7 +89,7 @@ const pruneBackups = (retentionCount) => {
  * @param {object} db The sqlite3 database connection to read/write settings.
  */
 const autoBackupCheck = (db) => {
-  db.all('SELECT key, value FROM settings WHERE key IN ("auto_backup_enabled", "auto_backup_interval_days", "auto_backup_retention", "last_auto_backup_time")', (err, rows) => {
+  db.all('SELECT key, value FROM settings WHERE key IN ("auto_backup_enabled", "auto_backup_interval_days", "auto_backup_retention", "last_auto_backup_time")', async (err, rows) => {
     if (err || !rows) return;
     
     const settings = {};
@@ -79,7 +106,7 @@ const autoBackupCheck = (db) => {
     if (now - lastTime >= intervalDays * msInDay) {
       console.log(`[Backup] Running scheduled auto-backup (Interval: ${intervalDays} days)`);
       try {
-        createBackup();
+        await createBackup();
         pruneBackups(retentionCount);
         db.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', ['last_auto_backup_time', new Date().toISOString()]);
       } catch (backupErr) {
@@ -123,7 +150,8 @@ const restoreBackup = (zipPath, db) => {
         console.log('[Backup] Database closed. Extracting backup...');
         try {
           // Extract the db file directly to the data directory, overwriting the existing one
-          fs.writeFileSync(dbPath, data);
+          fs.writeFileSync(`${dbPath}.restoring`, data);
+          fs.renameSync(`${dbPath}.restoring`, dbPath);
           console.log('[Backup] Restore complete. Triggering server restart.');
           
           resolve();
@@ -144,6 +172,8 @@ const restoreBackup = (zipPath, db) => {
 };
 
 module.exports = {
+  dataDir,
+  zipDatabase,
   createBackup,
   pruneBackups,
   autoBackupCheck,

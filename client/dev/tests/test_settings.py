@@ -5,7 +5,7 @@ from playwright.sync_api import expect
 from conftest import assert_no_sideways_scroll
 
 TABS = {
-    "Alerts": ["alert_spool_short", "alert_runout", "alert_paused", "alert_failed", "alert_finished"],
+    "Alerts": ["alert_spool_short", "alert_runout", "alert_paused", "alert_failed", "alert_finished", "alert_backup"],
     "Integrations": ["ha_url", "ha_token", "ha_printer_energy_entity", "energy_rate_source", "manual_energy_rate", "gemini_api_key"],
     "Stock and preferences": ["low_stock_threshold", "bambu_store_region", "calc_wear_rate", "calc_energy_rate",
                               "calc_labor_rate", "calc_markup", "calc_avg_wattage"],
@@ -109,6 +109,37 @@ def test_manual_backup(open_app, mock):
     expect(panel).to_contain_text("backup-2026-11-25.zip")
     panel.get_by_role("button", name="Create manual backup").click()
     expect(page.get_by_role("status")).to_contain_text("Backup created: backup.zip")
+
+
+def test_full_copy_not_set_up(open_app):
+    panel = tab(open_app("/settings"), "Backups")
+    expect(panel).to_contain_text("Not set up")
+    expect(panel.get_by_role("link", name="How to set up")).to_be_visible()
+    expect(panel.get_by_role("button", name="Copy now")).to_have_count(0)
+
+
+def test_full_copy_and_restore(open_app, mock):
+    page = open_app("/settings", scenario="copied")
+    panel = tab(page, "Backups")
+    expect(panel).to_contain_text("Up to date")
+    expect(panel).to_contain_text("312 photos, videos and print files, 4.2 GB")
+    panel.get_by_role("button", name="Restore everything").click()
+    dialog = page.get_by_role("dialog", name="Restore everything?")
+    expect(dialog).to_contain_text("replaces your spools")
+    dialog.get_by_role("button", name="Cancel").click()
+    assert mock.requests("POST", "/api/second-copy/restore") == []
+    panel.get_by_role("button", name="Restore everything").click()
+    dialog.get_by_role("button", name="Confirm").click()
+    assert len(mock.wait_for_requests("POST", "/api/second-copy/restore")) == 1
+
+
+def test_full_copy_from_an_earlier_setup(open_app, mock):
+    page = open_app("/settings", scenario="copy-found", width=390, height=844)
+    panel = tab(page, "Backups")
+    expect(panel).to_contain_text("Copy found")
+    assert_no_sideways_scroll(page)
+    panel.get_by_role("button", name="Copy now").click()
+    expect(panel).to_contain_text("Up to date")
 
 
 def test_restore_rejects_txt(open_app, mock, tmp_path):

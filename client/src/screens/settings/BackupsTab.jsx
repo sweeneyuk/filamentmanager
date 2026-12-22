@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Download, DatabaseBackup, Upload } from 'lucide-react';
 import Button from '../../ui/Button';
 import Field, { Switch } from '../../ui/Field';
+import SecondCopy from './SecondCopy';
 import { useAlert } from '../../contexts/AlertContext';
 
 export default function BackupsTab({ settings, onChange, set, backups, refreshBackups, onRestoring }) {
@@ -57,9 +58,10 @@ export default function BackupsTab({ settings, onChange, set, backups, refreshBa
 
   return (
     <>
+      <SecondCopy />
       <div className="se-section">
         <h2>Auto backups</h2>
-        <p className="ui-muted">Automatic periodic backups of the Filament Manager database.</p>
+        <p className="ui-muted">Quick backups of your records only, kept beside the app. Photos and print files are in the full copy above.</p>
         <Switch
           name="auto_backup_enabled"
           label="Enable auto backups"

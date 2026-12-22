@@ -7,6 +7,7 @@ export const ALERT_TYPES = [
   { name: 'alert_paused', label: 'A print pauses' },
   { name: 'alert_failed', label: 'A print fails' },
   { name: 'alert_finished', label: 'A print finishes' },
+  { name: 'alert_backup', label: 'The backup copy stops working' },
 ];
 
 /** Alerts are on until switched off. */
