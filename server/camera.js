@@ -2,6 +2,7 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { db } = require('./database');
+const { currentImage } = require('./liveCamera');
 
 const getSetting = (key) => {
   return new Promise((resolve, reject) => {
@@ -41,6 +42,14 @@ const captureCameraSnapshot = async (printer, archiveId) => {
     '-update', '1',
     localPhotoPath
   ];
+
+  // Somebody is watching the live picture: use that instead of opening a second connection.
+  const live = currentImage(printer.id);
+  if (live) {
+    fs.writeFileSync(localPhotoPath, live);
+    console.log(`[RTSP] Saved the live picture as ${localPhotoPath}`);
+    return `/media/${safeArchiveId}_photo.jpg`;
+  }
 
   const maxRetries = 3;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {

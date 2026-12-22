@@ -8,6 +8,7 @@ const { db, initDb, populateDefaults, allQuery, runQuery } = require('./database
 const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = require('./mqtt');
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
+const { serveCamera } = require('./liveCamera');
 const { redactUrl } = require('./redact');
 const { LIMITS, HA_TOKEN_NEEDED, trustProxySetting, securityHeaders, readEntry, sendsSavedTokenElsewhere, errorHandler } = require('./security');
 const { resolveVariantId } = require('./geminiVariant');
@@ -59,8 +60,7 @@ io.on('connection', (socket) => {
     socket.emit('ams_update', { printer_id: pid, ams: amsStates[pid] });
   }
 
-  socket.on('disconnect', () => {
-  });
+  serveCamera(socket);
 });
 
 // Middleware

@@ -142,6 +142,7 @@ export function buildScenario(name = 'default') {
         { spoolId: 2, trayId: '0-0', needed: 420, left: 400, short: 20, refillTray: '0-1' },
       ];
       break;
+    case 'camera-off': data.cameraError = "Can't reach the camera."; break;
     case 'idle': data.states = { 1: idleState() }; break;
     case 'finished':
       data.states = { 1: { ...idleState(), status: 'FINISH', stage: 'Idle', name: '', currentTrayId: '0-3', activeTrays: ['0-3', '0-0'] } };
@@ -166,4 +167,4 @@ export function buildScenario(name = 'default') {
   return data;
 }
 
-export const SCENARIOS = ['default', 'runout', 'spool-short', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
+export const SCENARIOS = ['default', 'runout', 'spool-short', 'camera-off', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
