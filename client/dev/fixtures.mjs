@@ -117,6 +117,9 @@ const scrapModels = () => [
   { id: 2, name: 'Coaster', weight_g: 80, url: '', description: 'Round coaster' },
 ];
 
+const secondCopy = () => ({ connected: false, wasConnected: false, last: null, error: null, job: null, foreign: false, canRestore: false });
+const COPIED = { connected: true, wasConnected: true, last: '2026-12-22T03:00:00.000Z', files: 312, bytes: 4.2 * 1024 ** 3, canRestore: true, sameDrive: false };
+
 const backups = () => [{ name: 'backup-2026-11-25.zip', size: 204800, time: Date.UTC(2026, 10, 25, 3, 0) }];
 
 const knowledge = () => [
@@ -126,7 +129,7 @@ const knowledge = () => [
 
 export function buildScenario(name = 'default') {
   const data = {
-    name, pushDevices: [],
+    name, pushDevices: [], secondCopy: secondCopy(),
     brands: brands(), materials: materials(), spools: spools(), printers: printers(),
     ams: ams(), assignments: assignments(), states: { 1: printingState() },
     settings: settings(), archives: archives(), analytics: analytics(), jobs: jobs(),
@@ -153,6 +156,8 @@ export function buildScenario(name = 'default') {
         spool({ id: 7, color: '#008080', total_weight: 1000, used_weight: 970, shopify_variant_id: '777' }),
         spool({ id: 8, color: '#ffffff', color_name: 'White' })];
       break;
+    case 'copied': data.secondCopy = { ...secondCopy(), ...COPIED, last: new Date(Date.now() - 3600000).toISOString() }; break;
+    case 'copy-found': data.secondCopy = { ...secondCopy(), ...COPIED, foreign: true }; break;
     case 'camera-off': data.cameraError = "Can't reach the camera."; break;
     case 'idle': data.states = { 1: idleState() }; break;
     case 'finished':
@@ -178,4 +183,4 @@ export function buildScenario(name = 'default') {
   return data;
 }
 
-export const SCENARIOS = ['default', 'runout', 'spool-short', 'camera-off', 'shopping', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
+export const SCENARIOS = ['default', 'runout', 'spool-short', 'copied', 'copy-found', 'camera-off', 'shopping', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];

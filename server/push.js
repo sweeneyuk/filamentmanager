@@ -9,6 +9,7 @@ const ALERT_SETTINGS = {
   paused: 'alert_paused',
   failed: 'alert_failed',
   finished: 'alert_finished',
+  backup: 'alert_backup',
 };
 
 // The server only ever posts to the browser makers' push services, never to an address a page made up.
