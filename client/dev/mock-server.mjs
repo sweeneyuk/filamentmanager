@@ -106,6 +106,11 @@ function postAnswer(method, path, body) {
     data.materials = [...data.materials.filter((m) => m.id !== 98), material];
     return material;
   }
+  if (method === 'PUT' && path === '/api/shopping') {
+    data.spools = data.spools.map((s) => (body.spool_ids.includes(s.id)
+      ? { ...s, shopping_status: body.status === 'buy' ? null : body.status, shopping_at: '2026-12-22 10:00:00' } : s));
+    return { success: true };
+  }
   if (path === '/api/catalog/refresh') return getRoute('/api/catalog/status')();
   if (path === '/api/push/devices') {
     data.pushDevices = [{ id: 1, name: body?.name, endpoint: body?.subscription?.endpoint, created_at: '2026-12-21 10:00:00' }];

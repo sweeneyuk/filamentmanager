@@ -4,7 +4,7 @@ from playwright.sync_api import expect
 
 from conftest import assert_no_sideways_scroll
 
-NAV = [("Print status", "/"), ("Spools", "/inventory"), ("Print history", "/archive"),
+NAV = [("Print status", "/"), ("Spools", "/inventory"), ("Print history", "/archive"), ("Shopping list", "/shopping"),
        ("Scrap saver", "/scrap-saver"), ("Analytics", "/analytics"), ("Calculator", "/calculator"),
        ("Jobs and quotes", "/jobs"), ("Settings", "/settings"), ("tester", "/profile")]
 

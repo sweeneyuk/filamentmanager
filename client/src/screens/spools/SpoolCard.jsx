@@ -13,7 +13,8 @@ export default function SpoolCard({ view: v, large = false, selected, onToggle, 
       <div className="sp-card__body">
         <div className="sp-card__title">
           <span>{v.title}</span>
-          {v.stock === 'low' && <span className="sp-flag is-low">Low stock</span>}
+          {v.spare && <span className="sp-flag is-spare">Spare in stock</span>}
+          {v.stock === 'low' && !v.spare && <span className="sp-flag is-low">Low stock</span>}
           {v.stock === 'out' && <span className="sp-flag is-out">Ran out</span>}
           {v.drift && <span className="sp-flag is-drift" title={`App: ${v.drift.appGrams} g, AMS: ${v.drift.amsGrams} g`}>Check weight</span>}
         </div>

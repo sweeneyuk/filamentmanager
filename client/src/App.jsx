@@ -18,6 +18,7 @@ const PrintStatus = lazy(() => import('./screens/print-status'));
 const ScrapSaver = lazy(() => import('./screens/scrap-saver'));
 const Profile = lazy(() => import('./screens/profile'));
 const Calculator = lazy(() => import('./screens/calculator'));
+const Shopping = lazy(() => import('./screens/shopping'));
 const Jobs = lazy(() => import('./screens/jobs'));
 
 const PrivateRoute = ({ children }) => {
@@ -40,6 +41,7 @@ function AppRoutes() {
         <Route path="/analytics" element={<PrivateRoute><Analytics /></PrivateRoute>} />
         <Route path="/calculator" element={<PrivateRoute><Calculator /></PrivateRoute>} />
         <Route path="/jobs" element={<PrivateRoute><Jobs /></PrivateRoute>} />
+        <Route path="/shopping" element={<PrivateRoute><Shopping /></PrivateRoute>} />
         <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
         <Route path="/settings" element={<PrivateRoute><Settings /></PrivateRoute>} />
       </Routes>

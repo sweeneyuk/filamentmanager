@@ -20,6 +20,7 @@ One Node server serves the web app, the API and live printer telemetry, so a sin
 ### Inventory
 * Spools by brand, material, product line, colour and location, in a grid or a table, with low stock flags and bulk actions.
 * A **filament catalogue** for the add-spool form, built from a bundled research snapshot (print temperatures, UK prices) and [SpoolmanDB](https://github.com/Donkie/SpoolmanDB). It refreshes itself every 30 days and works offline.
+* **Shopping list** of everything running low. Matching spools are added up, so a full spare keeps a filament off it. Mark things as ordered or not to buy again.
 * Restock links to the Bambu Lab store with the right variant picked. Gemini can look up the variant ID from a colour name.
 * **Search and filters** for spools (material, brand, location) and print history (result, material, date).
 * **Weigh**: put a spool on the scale, type the number and the app works out what is left.

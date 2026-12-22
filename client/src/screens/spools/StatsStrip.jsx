@@ -3,10 +3,10 @@ import { materialTotals } from '../../lib/spools.js';
 
 const kg = (g) => `${(g / 1000).toFixed(1)} kg`;
 
-export default function StatsStrip({ spools, totalConsumed, threshold }) {
+export default function StatsStrip({ spools, totalConsumed, threshold, lowIds }) {
   const active = spools.filter((s) => !s.archived);
   const total = active.reduce((acc, s) => acc + (Number(s.total_weight) - Number(s.used_weight) || 0), 0);
-  const low = active.filter((s) => Number(s.total_weight) - Number(s.used_weight) < threshold).length;
+  const low = active.filter((s) => lowIds.has(s.id)).length;
   const materials = materialTotals(active);
   return (
     <section className="sp-stats" aria-label="Stock summary">
@@ -21,7 +21,7 @@ export default function StatsStrip({ spools, totalConsumed, threshold }) {
           </span>
         )}
       />
-      <StatTile className="sp-stats__low" label="Low stock" value={low} sub={`Under ${threshold} g left`} />
+      <StatTile className="sp-stats__low" label="Low stock" value={low} sub={`Under ${threshold} g, with spares counted`} />
     </section>
   );
 }

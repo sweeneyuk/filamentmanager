@@ -25,6 +25,7 @@ const date = (v) => {
 export function spoolView(spool, ctx) {
   const stock = stockState(spool, ctx.threshold);
   const url = restockUrl(spool, ctx.settings);
+  const spare = stock !== 'ok' && !spool.archived && Boolean(ctx.lowIds) && !ctx.lowIds.has(spool.id);
   const loadedIn = spoolLocation(spool.id, ctx);
   return {
     spool,
@@ -39,7 +40,9 @@ export function spoolView(spool, ctx) {
     loaded: Boolean(loadedIn),
     added: date(spool.created_at) || '–',
     lastUsed: date(spool.last_used_at) || 'Never',
-    restock: url && stock !== 'ok' ? url : null,
+    // Low by itself, but matching spools have plenty.
+    spare,
+    restock: url && stock !== 'ok' && !spare ? url : null,
     archived: Boolean(spool.archived),
     drift: spoolDrift(spool, { ams: ctx.ams, assignments: ctx.assignments, driftPct: ctx.driftPct ?? 10 }),
   };

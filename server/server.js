@@ -507,6 +507,24 @@ app.post('/api/spools/:id/weigh', (req, res) => {
   });
 });
 
+// PUT /api/shopping — marks a filament's spools as ordered or not wanted again, or back to buying
+app.put('/api/shopping', async (req, res) => {
+  const { spool_ids: ids, status } = req.body;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every(Number.isInteger) || !['buy', 'ordered', 'skip'].includes(status)) {
+    return res.status(400).json({ error: 'Choose a filament and what to do with it.' });
+  }
+  try {
+    await runQuery(
+      `UPDATE spools SET shopping_status = ?, shopping_at = CURRENT_TIMESTAMP WHERE id IN (${ids.map(() => '?').join(',')})`,
+      [status === 'buy' ? null : status, ...ids],
+    );
+    ids.forEach(broadcastSpoolUpdated);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // PUT /api/spools/:id/archive
 app.put('/api/spools/:id/archive', (req, res) => {
   const { archived } = req.body;

@@ -55,6 +55,7 @@ export default function SpoolTable({ views, sort, onSort, selected, onToggle, on
               <td>
                 <div className="sp-remaining">
                   <span className={`sp-grams is-${v.stock}`}>{v.stock === 'out' ? 'Ran out' : `${v.grams} g`}</span>
+                  {v.spare && <span className="ui-visually-hidden">Spare in stock</span>}
                   <ProgressBar fraction={v.fraction} tone={barTone(v.stock)} label={`${Math.round(v.fraction * 100)}% left`} />
                 </div>
               </td>

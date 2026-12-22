@@ -142,6 +142,12 @@ export function buildScenario(name = 'default') {
         { spoolId: 2, trayId: '0-0', needed: 420, left: 400, short: 20, refillTray: '0-1' },
       ];
       break;
+    case 'shopping':
+      // Spool 3 (white) has a full spare; spool 7 is a second nearly empty teal.
+      data.spools = [...data.spools,
+        spool({ id: 7, color: '#008080', total_weight: 1000, used_weight: 970, shopify_variant_id: '777' }),
+        spool({ id: 8, color: '#ffffff', color_name: 'White' })];
+      break;
     case 'camera-off': data.cameraError = "Can't reach the camera."; break;
     case 'idle': data.states = { 1: idleState() }; break;
     case 'finished':
@@ -167,4 +173,4 @@ export function buildScenario(name = 'default') {
   return data;
 }
 
-export const SCENARIOS = ['default', 'runout', 'spool-short', 'camera-off', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
+export const SCENARIOS = ['default', 'runout', 'spool-short', 'camera-off', 'shopping', 'idle', 'finished', 'two-printers', 'no-state', 'sparse', 'empty', 'fail', 'usd', 'sso', 'setup'];
