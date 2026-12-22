@@ -36,7 +36,7 @@ One Node server serves the web app, the API and live printer telemetry, so a sin
 ### Planning and costing
 * **Calculator**: drop in a `.3mf` to get a quote from filament, energy and labour, then save it.
 * **Jobs and quotes**: track saved quotes and customer jobs through their status.
-* **Analytics**: success rate, failure types, filament by material, problem filament, total and energy cost.
+* **Analytics** for the last 30 days, 3 months, 12 months or all time: prints, print time, filament and cost over time, which filaments you use most, how prints end and why they fail, and where the money goes.
 * **Scrap saver**: lists near-empty spools and suggests toys and fidgets small enough to use up what is left, with how many copies will fit and links to find the models.
 * A built-in assistant (Gemini) that can look up your inventory, AMS, current print and history to answer questions.
 
