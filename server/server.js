@@ -842,6 +842,9 @@ app.get('/api/analytics', (req, res) => {
   const query = `
     SELECT 
       a.id,
+      a.print_name,
+      a.status,
+      a.duration_seconds,
       a.created_at,
       a.total_cost,
       a.energy_cost,
@@ -849,9 +852,12 @@ app.get('/api/analytics', (req, res) => {
       a.filament_used_g,
       aps.weight_used_g as spool_weight_used_g,
       a.ai_analysis,
+      aps.spool_id,
       m.name as material,
       b.name as brand,
-      sp.color
+      sp.subtype,
+      sp.color,
+      sp.color_name
     FROM archives a
     LEFT JOIN archive_spools aps ON aps.archive_id = a.id
     LEFT JOIN spools sp ON aps.spool_id = sp.id

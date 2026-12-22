@@ -15,7 +15,7 @@ export function sameFilament(a, b) {
   return (hexKey(a) !== '' && hexKey(a) === hexKey(b)) || (name !== '' && name === plain(b.color_name));
 }
 
-function grouped(spools) {
+export function groupSpools(spools) {
   let groups = [];
   for (const spool of spools) {
     const [mine, others] = [[], []];
@@ -36,7 +36,7 @@ function shoppingStatus(spools) {
 /** Filaments whose active spools add up to less than the threshold, lowest first. */
 export function lowFilaments(spools, threshold, settings) {
   const all = spools || [];
-  return grouped(all.filter((s) => !s.archived))
+  return groupSpools(all.filter((s) => !s.archived))
     .map((group) => {
       const newest = [...group].sort((a, b) => b.id - a.id);
       const lead = newest.find((s) => s.color_name) || newest[0];

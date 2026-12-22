@@ -86,13 +86,18 @@ const archives = () => [
     spools_used: [{ brand: 'Bambu Lab', material: 'PETG', color: '#000000', color_name: 'Black', weight_used_g: 12 }] },
 ];
 
+// Recent prints are dated from today, so every period has something in it.
+const daysAgo = (days) => {
+  const d = new Date(Date.now() - days * 86400000);
+  return `${d.toISOString().slice(0, 10)} 12:00:00`;
+};
 const analytics = () => [
-  { id: 1, created_at: '2026-11-25 18:00:00', total_cost: 0.63, energy_cost: 0.03, filament_cost: 0.6,
+  { id: 1, print_name: 'Benchy', status: 'FINISH', duration_seconds: 3600, created_at: daysAgo(2), total_cost: 0.63, energy_cost: 0.03, filament_cost: 0.6,
     filament_used_g: 30, spool_weight_used_g: 30, ai_analysis: '{"status":"SUCCESS","reason":"Looks good"}',
-    material: 'PLA', brand: 'Bambu Lab', color: '#9d2235' },
-  { id: 2, created_at: '2026-11-24 12:00:00', total_cost: 0.73, energy_cost: 0.01, filament_cost: 0.72,
+    spool_id: 1, material: 'PLA', brand: 'Bambu Lab', subtype: 'Basic', color: '#9d2235', color_name: 'Dark Red' },
+  { id: 2, print_name: 'Bracket', status: 'FAILED', duration_seconds: 1800, created_at: daysAgo(45), total_cost: 0.73, energy_cost: 0.01, filament_cost: 0.72,
     filament_used_g: 12, spool_weight_used_g: 12, ai_analysis: '{"status":"SPAGHETTI","reason":"Detached from bed"}',
-    material: 'PETG', brand: 'Bambu Lab', color: '#000000' },
+    spool_id: 2, material: 'PETG', brand: 'Bambu Lab', subtype: 'HF', color: '#000000', color_name: 'Black' },
 ];
 
 const jobs = () => [
