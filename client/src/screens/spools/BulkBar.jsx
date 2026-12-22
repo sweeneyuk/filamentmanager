@@ -7,6 +7,7 @@ export default function BulkBar({ count, onAction, onClear }) {
       <strong>{count} {count === 1 ? 'spool' : 'spools'} selected</strong>
       <div className="sp-bulk__actions">
         <Button variant="outline" onClick={() => onAction('location')}>Set location</Button>
+        <Button variant="outline" onClick={() => onAction('labels')}>Print labels</Button>
         <Button variant="outline" onClick={() => onAction('archive')}>Archive</Button>
         <Button variant="outline" onClick={() => onAction('unarchive')}>Unarchive</Button>
         <Button variant="danger" onClick={() => onAction('delete')}>Delete</Button>

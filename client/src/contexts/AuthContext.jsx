@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
+import { takeRememberedPage } from '../lib/returnTo.js';
 
 const AuthContext = createContext();
 
@@ -18,6 +19,11 @@ export const AuthProvider = ({ children }) => {
     if (urlToken) {
       localStorage.setItem('token', urlToken);
       window.history.replaceState({}, document.title, window.location.pathname);
+      const page = takeRememberedPage();
+      if (page) {
+        window.location.replace(page);
+        return undefined;
+      }
     }
 
     const token = localStorage.getItem('token');

@@ -492,6 +492,21 @@ app.post('/api/spools/:id/deduct', (req, res) => {
   });
 });
 
+// POST /api/spools/:id/weigh — sets what is left from a scale reading of the whole spool
+app.post('/api/spools/:id/weigh', (req, res) => {
+  const scale = Number(req.body.scale_weight);
+  const empty = Number(req.body.empty_weight ?? NaN);
+  if (!(scale > 0 && scale <= 50000) || !(empty >= 0 && empty <= 50000)) {
+    return res.status(400).json({ error: 'Enter the weight on the scale and the empty spool weight in grams.' });
+  }
+  db.run(`UPDATE spools SET empty_weight = ?, used_weight = MAX(0, MIN(total_weight, total_weight - ?)) WHERE id = ?`, [empty, scale - empty, req.params.id], function(err) {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!this.changes) return res.status(404).json({ error: 'That spool no longer exists.' });
+    broadcastSpoolUpdated(req.params.id);
+    res.json({ success: true });
+  });
+});
+
 // PUT /api/spools/:id/archive
 app.put('/api/spools/:id/archive', (req, res) => {
   const { archived } = req.body;

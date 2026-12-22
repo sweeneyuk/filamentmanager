@@ -35,6 +35,11 @@
   --scrim: rgba(6, 10, 18, .6);
   --shadow: 0 16px 48px rgba(0, 0, 0, .45);
 
+  /* Printed labels */
+  --label-paper: #ffffff;
+  --label-ink: #000000;
+  --label-cut: #999999;
+
   --chart-1: #35d98b;
   --chart-2: #6cb6ff;
   --chart-3: #ffb454;
