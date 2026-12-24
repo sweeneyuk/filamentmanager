@@ -75,3 +75,14 @@ def test_switch_one_alert_off(open_app, mock):
     panel.get_by_role("button", name="Save").click()
     expect(page.get_by_role("status")).to_contain_text("Settings saved")
     assert mock.requests("POST", "/api/settings")[0]["body"]["alert_finished"] == "false"
+
+
+def test_switch_camera_picture_off(open_app, mock):
+    page = open_app("/settings")
+    panel = open_alerts(page)
+    picture = panel.get_by_label("Add a camera picture to alerts")
+    expect(picture).to_be_checked()
+    picture.uncheck()
+    panel.get_by_role("button", name="Save").click()
+    expect(page.get_by_role("status")).to_contain_text("Settings saved")
+    assert mock.requests("POST", "/api/settings")[0]["body"]["alert_snapshot"] == "false"

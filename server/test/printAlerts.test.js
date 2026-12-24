@@ -38,6 +38,7 @@ test('no spool alert when there is enough; one alert when the print finishes', a
   await sim.runLayers(31, 34);
   await sim.send({ gcode_state: 'FINISH', ...sim.base(), layer_num: 175 }, 400);
   assert.deepEqual(types(), ['finished']);
+  assert.equal(sentAlerts[0].printerId, sim.printer.id, 'the picture comes from the right printer');
   assert.match(sentAlerts[0].body, /^plate is done\. It took 0 min and used \d+ g\.$/);
   assert.deepEqual(sim.state().spoolWarnings, []);
   sim.stop();

@@ -1,6 +1,10 @@
 // Alerts sent to phones and computers through the browser's own push service (Web Push).
 const webpush = require('web-push');
 const { getQuery, allQuery, runQuery } = require('./database');
+const { createSnapshots } = require('./alertSnapshots');
+const { takePicture } = require('./camera');
+
+const snapshots = createSnapshots({ takePicture });
 
 // Alert type -> its on/off setting. An alert is on until it is switched off.
 const ALERT_SETTINGS = {
@@ -52,7 +56,7 @@ const contact = () => {
   return domain.startsWith('https://') ? domain : `https://${domain.replace(/^http:\/\//, '')}`;
 };
 
-/** Sends { title, body, url, tag } to devices. Returns how many push services accepted it. */
+/** Sends { title, body, url, tag, image } to devices. Returns how many push services accepted it. */
 async function sendTo(devices, message) {
   if (!devices.length) return 0;
   const vapidDetails = { subject: contact(), ...(await getKeys()) };
@@ -78,12 +82,21 @@ async function sendTo(devices, message) {
   return results.filter(Boolean).length;
 }
 
+const isOn = async (setting) => (await getQuery('SELECT value FROM settings WHERE key = ?', [setting]))?.value !== 'false';
+
+/** The message with a picture from the printer's camera, when pictures are on and the camera answers. */
+async function withPicture(message, printer) {
+  const image = printer && await isOn('alert_snapshot') ? await snapshots.take(printer) : null;
+  return image ? { ...message, image } : message;
+}
+
 /** Sends one kind of alert to every device, unless it is switched off. Never throws. */
-async function sendAlert(type, message) {
+async function sendAlert(type, message, { printer } = {}) {
   try {
-    const setting = await getQuery('SELECT value FROM settings WHERE key = ?', [ALERT_SETTINGS[type]]);
-    if (setting?.value === 'false') return 0;
-    return await sendTo(await allQuery('SELECT * FROM push_devices'), message);
+    if (!await isOn(ALERT_SETTINGS[type])) return 0;
+    const devices = await allQuery('SELECT * FROM push_devices');
+    if (!devices.length) return 0;
+    return await sendTo(devices, await withPicture(message, printer));
   } catch (err) {
     console.error('[PUSH] Alert failed:', err.message);
     return 0;
@@ -93,4 +106,4 @@ async function sendAlert(type, message) {
 const devicesOf = (userId) => allQuery('SELECT * FROM push_devices WHERE user_id = ? ORDER BY id', [userId]);
 const removeDevicesOf = (userId) => runQuery('DELETE FROM push_devices WHERE user_id = ?', [userId]);
 
-module.exports = { ALERT_SETTINGS, isPushEndpoint, getKeys, sendTo, sendAlert, devicesOf, removeDevicesOf };
+module.exports = { ALERT_SETTINGS, isPushEndpoint, getKeys, sendTo, sendAlert, withPicture, isOn, readSnapshot: snapshots.read, devicesOf, removeDevicesOf };

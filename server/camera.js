@@ -2,7 +2,7 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { db } = require('./database');
-const { currentImage } = require('./liveCamera');
+const { currentImage, nextFrame } = require('./liveCamera');
 
 const getSetting = (key) => {
   return new Promise((resolve, reject) => {
@@ -13,7 +13,7 @@ const getSetting = (key) => {
   });
 };
 
-const captureCameraSnapshot = async (printer, archiveId) => {
+const saveArchivePhoto = async (printer, archiveId) => {
   const ip = printer.ip;
   const accessCode = printer.access_code;
   
@@ -83,6 +83,26 @@ const captureCameraSnapshot = async (printer, archiveId) => {
   return null;
 };
 
+// The end-of-print photo being taken right now, by printer id.
+const photosUnderway = new Map();
+const captureCameraSnapshot = (printer, archiveId) => {
+  const photo = saveArchivePhoto(printer, archiveId);
+  photosUnderway.set(printer.id, photo);
+  const done = () => { if (photosUnderway.get(printer.id) === photo) photosUnderway.delete(printer.id); };
+  photo.then(done, done);
+  return photo;
+};
+
+/** One picture from the camera as a JPEG, or null. Shares the end-of-print photo instead of connecting twice. */
+const takePicture = async (printer) => {
+  const photo = photosUnderway.get(printer.id);
+  if (photo) {
+    const saved = await photo.catch(() => null);
+    return saved ? fs.promises.readFile(path.join(__dirname, 'data', saved)) : null;
+  }
+  return (await nextFrame(printer)).image || null;
+};
+
 const extractFrameFromMp4 = (mp4Path, outputPath) => {
   return new Promise((resolve) => {
     // Extract the very last frame using -sseof -1 and pull 1 frame
@@ -120,5 +140,6 @@ const extractFrameFromMp4 = (mp4Path, outputPath) => {
 
 module.exports = {
   captureCameraSnapshot,
+  takePicture,
   extractFrameFromMp4
 };

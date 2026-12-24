@@ -28,7 +28,7 @@ function createPrintAlerts({ allQuery, getQuery, sendAlert, unitsOf, printerCoun
 
   const send = (printer, type, title, body, url = '/') => sendAlert(type, {
     title: printerCount() > 1 ? `${printer.name}: ${title}` : title, body, url, tag: `${type}-${printer.id}`,
-  });
+  }, { printer });
 
   const spoolName = async (id) => {
     const s = id && await getQuery(`

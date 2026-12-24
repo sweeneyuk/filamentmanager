@@ -131,4 +131,4 @@ function serveCamera(socket, live = camera, findPrinter = printerById) {
   });
 }
 
-module.exports = { createLiveCamera, serveCamera, jpegSplitter, ffmpegArgs, currentImage: camera.currentImage };
+module.exports = { createLiveCamera, serveCamera, jpegSplitter, ffmpegArgs, currentImage: camera.currentImage, nextFrame: camera.nextFrame };

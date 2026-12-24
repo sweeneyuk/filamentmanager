@@ -23,7 +23,7 @@ Module._load = function (req) {
   }
   if (req === './ha') return { getPrinterEnergyUsage: async () => 0, getEnergyRate: async () => 0 };
   if (req === './camera') return { captureCameraSnapshot: async () => null, extractFrameFromMp4: async () => null };
-  if (req === './push') return { sendAlert: async (type, message) => { sentAlerts.push({ type, ...message }); return 1; } };
+  if (req === './push') return { sendAlert: async (type, message, { printer } = {}) => { sentAlerts.push({ type, ...message, printerId: printer?.id }); return 1; } };
   if (req === './ai') return { analyzePrint: async () => null };
   return origLoad.apply(this, arguments);
 };
