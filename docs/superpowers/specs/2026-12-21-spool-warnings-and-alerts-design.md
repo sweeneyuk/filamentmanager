@@ -31,3 +31,11 @@ The app only reads from the printer in cloud mode, so it warns and never pauses 
 - The server only posts to the browser makers' push services. Its key pair is made on first use and kept in settings; the private key is masked and can't be set through the API.
 - Browsers only allow this over https.
 - `client/public/push-sw.js` handles alerts only and caches nothing, so it can't serve a stale app. `main.jsx` still removes any other service worker.
+
+## Camera picture (added 2026-12-24)
+
+- Alerts about a print carry a picture taken at that moment (`server/alertSnapshots.js`), unless `alert_snapshot` is `false`. The test alert has one too.
+- The alert waits up to 15 seconds for the camera, then goes out without a picture. One late alert was chosen over two alerts.
+- At the end of a print the alert reuses the end-of-print photo, because the printer would otherwise get two connections at once.
+- The push message holds only an address. The phone loads it without a login, so it has a 256-bit random token, is hidden from the access log, and is kept in memory for six hours at most.
+- iOS and macOS ignore the picture and show the plain alert.

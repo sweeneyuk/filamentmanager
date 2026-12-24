@@ -5,7 +5,7 @@ from playwright.sync_api import expect
 from conftest import assert_no_sideways_scroll
 
 TABS = {
-    "Alerts": ["alert_spool_short", "alert_runout", "alert_paused", "alert_failed", "alert_finished", "alert_backup"],
+    "Alerts": ["alert_spool_short", "alert_runout", "alert_paused", "alert_failed", "alert_finished", "alert_backup", "alert_snapshot"],
     "Integrations": ["ha_url", "ha_token", "ha_printer_energy_entity", "energy_rate_source", "manual_energy_rate", "gemini_api_key"],
     "Stock and preferences": ["low_stock_threshold", "bambu_store_region", "calc_wear_rate", "calc_energy_rate",
                               "calc_labor_rate", "calc_markup", "calc_avg_wattage"],

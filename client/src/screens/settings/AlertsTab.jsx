@@ -53,7 +53,8 @@ export default function AlertsTab({ settings, set }) {
 
   const test = () => run('Could not send a test alert.', async () => {
     const { data: result } = await axios.post('/api/push/test');
-    if (result.sent === result.total) showAlert('Success', 'Test alert sent.');
+    if (result.sent === result.total && result.pictureMissing) showAlert('Test alert sent', "It has no picture, because the camera didn't answer. Check that View camera works on Print status.", true);
+    else if (result.sent === result.total) showAlert('Success', 'Test alert sent.');
     else showAlert('Test alert', `The test alert reached ${result.sent} of ${result.total} devices.`, true);
     reload();
   });
@@ -96,6 +97,11 @@ export default function AlertsTab({ settings, set }) {
         {ALERT_TYPES.map(({ name, label }) => (
           <Switch key={name} name={name} label={label} checked={alertOn(settings, name)} onChange={(on) => set(name, on ? 'true' : 'false')} />
         ))}
+      </div>
+      <div className="se-section">
+        <h2>Camera picture</h2>
+        <p className="ui-muted">Alerts about a print can show what the camera sees at that moment. They can arrive a few seconds later because of it. iPhones and some computers show the alert without the picture.</p>
+        <Switch name="alert_snapshot" label="Add a camera picture to alerts" checked={alertOn(settings, 'alert_snapshot')} onChange={(on) => set('alert_snapshot', on ? 'true' : 'false')} />
       </div>
     </>
   );

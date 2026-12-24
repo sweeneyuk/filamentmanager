@@ -90,6 +90,10 @@ const driveCopy = createSecondCopy({ getQuery, runQuery, sendAlert, place: 'driv
 const driveRoutes = createDriveRoutes({ drive, driveCopy });
 app.use('/api/google-drive', driveRoutes.open);
 
+// Pictures in alerts
+const pushRoutes = require('./pushRoutes');
+app.use('/api/push', pushRoutes.openRouter);
+
 // Protect all other API routes
 app.use('/api', authenticateToken);
 
@@ -105,7 +109,7 @@ initDb().then(async () => {
 
 // API Endpoints
 app.use('/api/printers', authenticateToken, printersRoutes);
-app.use('/api/push', require('./pushRoutes'));
+app.use('/api/push', pushRoutes.router);
 
 const { autoBackupCheck, createBackup, restoreBackup, backupsDir } = require('./backup');
 

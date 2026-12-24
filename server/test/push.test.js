@@ -9,13 +9,17 @@ const { startServer } = require('./helpers/liveServer');
 process.env.FM_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'fm-push-'));
 // Replaces the call that posts to the push services; everything else is real.
 let deliver = async () => {};
+let picture = async () => Buffer.from('picture');
 const origLoad = Module._load;
 Module._load = function (req) {
+  if (req === './camera') return { takePicture: (p) => picture(p) };
   const loaded = origLoad.apply(this, arguments);
   return req === 'web-push' ? { ...loaded, generateVAPIDKeys: loaded.generateVAPIDKeys, sendNotification: (...a) => deliver(...a) } : loaded;
 };
 const { initDb, runQuery, allQuery } = require('../database');
-const { isPushEndpoint, sendAlert, getKeys } = require('../push');
+const { isPushEndpoint, sendAlert, getKeys, readSnapshot } = require('../push');
+const { createSnapshots } = require('../alertSnapshots');
+const { redactUrl } = require('../redact');
 
 const FCM = 'https://fcm.googleapis.com/fcm/send/abc';
 const subscription = (endpoint = FCM) => ({ endpoint, keys: { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA', auth: 'tBHItJI5svbpez7KI4CCXg' } });
@@ -55,11 +59,48 @@ test('alerts go to every device, respect their switch, and forget devices that a
   assert.equal(sent.length, 0);
 });
 
+test('alerts about a print carry a camera picture, unless that is off or the camera fails', async () => {
+  const sent = [];
+  deliver = async (sub, payload) => { sent.push(JSON.parse(payload)); };
+  const printer = { id: 9, ip: '1.2.3.4', access_code: 'code' };
+  const send = async (options) => { sent.length = 0; await sendAlert('paused', { title: 'Paused' }, options); return sent[0].image; };
+
+  const url = await send({ printer });
+  assert.match(url, /^\/api\/push\/snapshot\?token=[\w-]{43}$/);
+  assert.equal(readSnapshot(url.split('=')[1]).toString(), 'picture');
+  assert.equal(readSnapshot('guess'), null);
+  assert.equal(redactUrl(url), '/api/push/snapshot?token=[hidden]', 'the address stays out of the log');
+  assert.equal(await send(), undefined, 'alerts that are not about a print have none');
+  const error = console.error;
+  console.error = () => {};
+  picture = async () => { throw new Error('no camera'); };
+  assert.equal(await send({ printer }), undefined);
+  console.error = error;
+  picture = async () => { throw new Error('must not be asked'); };
+  await runQuery("INSERT INTO settings (key, value) VALUES ('alert_snapshot', 'false')");
+  assert.equal(await send({ printer }), undefined);
+});
+
+test('pictures are given up on when slow, and forgotten later', async () => {
+  let time = 0;
+  const slow = createSnapshots({ takePicture: () => new Promise(() => {}), waitMs: 10 });
+  assert.equal(await slow.take({ ip: 'x', access_code: 'y' }), null);
+  assert.equal(await slow.take({ ip: 'x' }), null);
+  const quick = createSnapshots({ takePicture: async () => 'p', now: () => time });
+  const tokens = [];
+  for (let i = 0; i < 31; i++) tokens.push((await quick.take({ ip: 'x', access_code: 'y' })).split('=')[1]);
+  assert.deepEqual([quick.read(tokens[0]), quick.read(tokens[30])], [null, 'p']);
+  time = 7 * 60 * 60 * 1000;
+  assert.equal(quick.read(tokens[30]), null);
+});
+
 test('devices can be added, listed and removed, and the private key stays private', async () => {
   const app = await startServer();
   try {
     const token = await app.setup();
     assert.equal((await app.call('GET', '/api/push')).status, 401);
+    assert.equal((await app.call('GET', '/api/push/snapshot?token=guess')).status, 404);
+    assert.equal((await app.call('POST', '/api/push/test')).status, 401);
     const { publicKey, devices } = (await app.call('GET', '/api/push', { token })).json;
     assert.ok(publicKey.length > 80);
     assert.deepEqual(devices, []);

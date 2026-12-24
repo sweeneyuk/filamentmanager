@@ -1,6 +1,6 @@
 const express = require('express');
-const { runQuery } = require('./database');
-const { getKeys, isPushEndpoint, sendTo, devicesOf } = require('./push');
+const { runQuery, getQuery } = require('./database');
+const { getKeys, isPushEndpoint, sendTo, devicesOf, withPicture, isOn, readSnapshot } = require('./push');
 
 const router = express.Router();
 const isKey = (v) => typeof v === 'string' && /^[\w-]{10,200}={0,2}$/.test(v);
@@ -29,10 +29,21 @@ router.delete('/devices/:id', async (req, res) => {
   res.json({ success: true });
 });
 
+// Sent with a picture from the first printer, so the picture can be tried out too.
 router.post('/test', async (req, res) => {
   const devices = await devicesOf(req.user.id);
-  const sent = await sendTo(devices, { title: 'Test alert', body: 'Alerts from Filament Manager are working.', url: '/', tag: 'test' });
-  res.json({ sent, total: devices.length });
+  const printer = await getQuery("SELECT * FROM printers WHERE ip <> '' AND access_code <> '' ORDER BY id LIMIT 1");
+  const message = await withPicture({ title: 'Test alert', body: 'Alerts from Filament Manager are working.', url: '/', tag: 'test' }, devices.length ? printer : null);
+  const sent = await sendTo(devices, message);
+  res.json({ sent, total: devices.length, pictureMissing: Boolean(devices.length && printer && !message.image && await isOn('alert_snapshot')) });
 });
 
-module.exports = router;
+// Reached by a phone showing an alert, which has no login to send. The address itself is the secret.
+const openRouter = express.Router();
+openRouter.get('/snapshot', (req, res) => {
+  const image = typeof req.query.token === 'string' ? readSnapshot(req.query.token) : null;
+  if (!image) return res.status(404).json({ error: 'That picture is no longer available.' });
+  return res.set('Cache-Control', 'private, no-store').type('jpeg').send(image);
+});
+
+module.exports = { router, openRouter };
