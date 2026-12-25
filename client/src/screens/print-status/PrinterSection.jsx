@@ -7,7 +7,7 @@ import AmsSection from './AmsSection';
 import { phaseOf } from './phase';
 
 export default function PrinterSection({ printer, data, showHeading }) {
-  const { states, amsByPrinter, assignments, spools, settings, assign, renameUnit } = data;
+  const { states, amsByPrinter, assignments, spools, settings, assign, renameUnit, reload } = data;
   const state = states[printer.id];
   const phase = state ? phaseOf(state) : null;
   const printerAssignments = assignments[printer.id] || {};
@@ -45,6 +45,7 @@ export default function PrinterSection({ printer, data, showHeading }) {
         settings={settings}
         assign={assign}
         renameUnit={renameUnit}
+        reload={reload}
       />
     </section>
   );

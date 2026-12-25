@@ -3,7 +3,7 @@ import Button from '../../ui/Button';
 import SlotButton from './SlotButton';
 import { humidityLabel, unitName, slotView } from '../../lib/ams.js';
 
-export default function AmsUnit({ unit, printerId, settings, ctx, onOpenSlot, onRename }) {
+export default function AmsUnit({ unit, printerId, settings, ctx, onOpenSlot, onWeigh, onRename }) {
   const name = unitName(settings, printerId, unit.id);
   const trays = unit.tray || [];
   const humidity = humidityLabel(unit);
@@ -17,7 +17,7 @@ export default function AmsUnit({ unit, printerId, settings, ctx, onOpenSlot, on
       </div>
       <div className="ps-unit__slots">
         {trays.map((_, i) => (
-          <SlotButton key={i} view={slotView(unit, i, ctx)} onOpen={() => onOpenSlot(unit.id, i)} />
+          <SlotButton key={i} view={slotView(unit, i, ctx)} onOpen={() => onOpenSlot(unit.id, i)} onWeigh={onWeigh} />
         ))}
       </div>
     </div>
