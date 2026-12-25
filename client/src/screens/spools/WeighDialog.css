@@ -1,0 +1,7 @@
+.sp-weigh { display: flex; flex-direction: column; gap: 16px; }
+.sp-weigh p { margin: 0; }
+.sp-weigh__spool { color: var(--muted); }
+.sp-weigh__result { display: flex; flex-direction: column; gap: 4px; min-height: 48px; font-size: var(--fs-small); }
+.sp-weigh__result strong { font-size: var(--fs-reading); }
+.sp-weigh__note { color: var(--warning); font-size: var(--fs-small); }
+.sp-weigh__foot { display: flex; justify-content: flex-end; gap: 10px; }

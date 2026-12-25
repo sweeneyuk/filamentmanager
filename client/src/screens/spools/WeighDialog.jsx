@@ -5,6 +5,7 @@ import Field from '../../ui/Field';
 import Button from '../../ui/Button';
 import { useAlert } from '../../contexts/AlertContext';
 import { weighResult } from '../../lib/weigh.js';
+import './WeighDialog.css';
 
 // React's autoFocus runs before the dialog opens; the plain attribute is what showModal() looks for.
 const focusOnOpen = (el) => el?.setAttribute('autofocus', '');

@@ -134,3 +134,37 @@ def test_spool_update_shows_live(open_app, mock):
                                 "material_name": "PLA", "color": "#9d2235", "color_name": "Dark Red",
                                 "total_weight": 1000, "empty_weight": 250, "used_weight": 409, "archived": 0})
     expect(slot(page, "Slot 4, PLA, 591 grams left, feeding")).to_be_visible()
+
+
+def show_weight_notice(page, mock):
+    """The AMS thinks spool 1 (691 g in the app) has 400 g left."""
+    expect(slot(page, "Slot 4, PLA, 691 grams left, feeding")).to_be_visible()
+    empty = {"tray_type": "PLA", "tray_color": "000000FF"}
+    tagged = {"tray_type": "PLA", "tray_color": "9D2235FF", "tray_uuid": "ABC123", "remain": 40, "tray_weight": "1000"}
+    mock.emit("ams_update", {"printer_id": 1, "ams": [{"id": "0", "tray": [empty, empty, empty, tagged]}]})
+    return slot(page, "Check weight, weigh spool 1")
+
+
+def test_weight_notice_opens_weighing(open_app, mock):
+    page = open_app("/")
+    show_weight_notice(page, mock).click()
+    dialog = page.get_by_role("dialog", name="Weigh spool 1")
+    expect(dialog).to_contain_text("Dark Red")
+    expect(dialog).to_contain_text("weigh it after the print ends")
+    dialog.get_by_role("spinbutton", name="Weight on the scale (g)").fill("650")
+    dialog.get_by_role("button", name="Save weight").click()
+    expect(dialog).to_be_hidden()
+    posts = mock.wait_for_requests("POST", "/api/spools/1/weigh")
+    assert [p["body"] for p in posts] == [{"scale_weight": 650, "empty_weight": 250}]
+    # The rest of the slot still opens the slot panel.
+    slot(page, "Slot 4, PLA, 691 grams left, feeding").click()
+    expect(page.get_by_role("dialog", name="AMS 2 Pro, slot 4")).to_be_visible()
+
+
+def test_weight_notice_on_a_phone(open_app, mock):
+    page = open_app("/", width=390, height=844)
+    notice = show_weight_notice(page, mock)
+    expect(notice).to_be_visible()
+    box = notice.bounding_box()
+    assert box["height"] >= 44 and box["width"] >= 44
+    assert_no_sideways_scroll(page)
