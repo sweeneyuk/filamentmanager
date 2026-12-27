@@ -10,6 +10,7 @@ const { connectMqtt, getAmsStatus, getPrintState, assignSpoolToTray, setIo } = r
 const { setBroadcastIo, broadcastSpoolUpdated, broadcastSpoolAdded, broadcastSpoolDeleted, broadcastArchiveUpdated, broadcastArchiveDeleted } = require('./broadcast');
 const { getBambuVariantId } = require('./bambuCatalog');
 const { serveCamera } = require('./liveCamera');
+const { findTimelapse, findTimelapsesRoute } = require('./timelapse');
 const { redactUrl } = require('./redact');
 const { LIMITS, HA_TOKEN_NEEDED, trustProxySetting, securityHeaders, readEntry, sendsSavedTokenElsewhere, errorHandler } = require('./security');
 const { resolveVariantId } = require('./geminiVariant');
@@ -637,7 +638,7 @@ app.get('/api/archives', (req, res) => {
   `;
   db.all(query, [], (err, rows) => {
     if (err) return res.status(500).json({ error: err.message });
-    const parsed = rows.map(r => ({
+    const parsed = rows.map(({ timelapse_before, ...r }) => ({ // only the server needs that list
       ...r,
       spools_used: r.spool_brands ? r.spool_brands.split('|').map((brand, i) => ({
         brand,
@@ -705,6 +706,8 @@ app.delete('/api/archives/:id', (req, res) => {
   });
 });
 
+app.post('/api/archives/find-timelapses', findTimelapsesRoute(() => io));
+
 // POST /api/archives/:id/regenerate-image
 app.post('/api/archives/:id/regenerate-image', async (req, res) => {
   const id = parseInt(req.params.id, 10);
@@ -761,18 +764,13 @@ app.post('/api/archives/:id/regenerate-image', async (req, res) => {
                 }
               }
 
-              // 3. Fallback: Attempt to download latest MP4 and extract
-              if (printer) {
-                const { downloadLatestTimelapse } = require('./ftp');
-                const paths = await downloadLatestTimelapse(printer, archive.print_name, id);
-                if (paths.localPath) {
-                  const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${id}_photo.jpg`);
-                  const extracted = await extractFrameFromMp4(paths.localPath, fallbackPhotoPath);
-                  if (extracted) {
-                    db.run('UPDATE archives SET timelapse_path = ? WHERE id = ?', [paths.timelapsePath, id]);
-                    return await triggerAiAndRespond(extracted, `/media/${id}_photo.jpg`);
-                  }
-                }
+              // 3. Fallback: look for this print's own video on the printer
+              if (!archive.timelapse_path) {
+                const timelapse = printer ? await findTimelapse(printer, id, req.body.timeZone) : null;
+                if (!timelapse) return res.status(404).json({ error: 'No timelapse is available for this print. If it is in the printer\'s internal storage, move it to the card and try again.' });
+                const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${id}_photo.jpg`);
+                const extracted = await extractFrameFromMp4(timelapse.localPath, fallbackPhotoPath);
+                if (extracted) return await triggerAiAndRespond(extracted, `/media/${id}_photo.jpg`);
               }
               return res.status(500).json({ error: 'Failed to extract frame from timelapse.' });
             }

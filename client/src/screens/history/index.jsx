@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
+import { Video } from 'lucide-react';
 import PageHeader from '../../ui/shell/PageHeader';
 import Button from '../../ui/Button';
 import FilterBar from '../../ui/FilterBar';
@@ -9,6 +10,7 @@ import LoadError from '../../ui/LoadError';
 import useResource from '../../hooks/useResource';
 import useSettings from '../../hooks/useSettings';
 import { useSocket } from '../../contexts/SocketContext';
+import { useAlert } from '../../contexts/AlertContext';
 import { choices } from '../../lib/search.js';
 import { filterPrints, NO_FILTERS, PERIODS } from './filter';
 import { statusPill } from './status';
@@ -21,6 +23,7 @@ import './history.css';
 export default function History() {
   const socket = useSocket();
   const { money } = useSettings();
+  const { showAlert } = useAlert();
   const { data, status, reload, setData } = useResource(async () => (await axios.get('/api/archives')).data || []);
   const archives = data || [];
   const [selected, setSelected] = useState([]);
@@ -41,13 +44,19 @@ export default function History() {
       setData((list = []) => list.filter((a) => a.id !== id));
       setSelected((ids) => ids.filter((x) => x !== id));
     };
+    const onTimelapses = ({ added, failed }) => {
+      if (failed > 0) showAlert('Some timelapses did not download', `${added} added, ${failed} failed. Press Find timelapses to try again.`, true);
+      else showAlert('Timelapses added', `${added} added to your prints.`);
+    };
+    socket.on('timelapses_done', onTimelapses);
     socket.on('archive_updated', onUpdated);
     socket.on('archive_deleted', onDeleted);
     return () => {
+      socket.off('timelapses_done', onTimelapses);
       socket.off('archive_updated', onUpdated);
       socket.off('archive_deleted', onDeleted);
     };
-  }, [socket, setData]);
+  }, [socket, setData, showAlert]);
 
   const toggle = (id) => setSelected((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   const shown = filterPrints(archives, filters);
@@ -59,7 +68,10 @@ export default function History() {
 
   return (
     <>
-      <PageHeader title="Print history" />
+      <PageHeader
+        title="Print history"
+        actions={<Button variant="outline" icon={Video} busy={actions.finding} onClick={actions.findTimelapses}>Find timelapses</Button>}
+      />
       <input ref={actions.fileRef} type="file" hidden onChange={(e) => actions.onFile(e.target.files[0])} />
 
       {chosen.length > 0 && (

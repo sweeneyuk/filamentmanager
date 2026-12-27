@@ -57,50 +57,14 @@ const connectFtp = async (printer, maxRetries = 3) => {
   }
 };
 
-/**
- * Downloads the most recent timelapse from the /timelapse folder.
- */
-const downloadLatestTimelapse = async (printer, printName, archiveId) => {
-  let client;
-  try {
-    client = await connectFtp(printer);
-    
-    let timelapsePath = null;
-    let localPath = null;
-    
-    // Try to fetch the latest timelapse from /timelapse
-    try {
-      const list = await client.list('/timelapse');
-      // Filter for mp4 and sort alphabetically descending to get the latest
-      const mp4s = list.filter(f => f.name.endsWith('.mp4')).sort((a, b) => b.name.localeCompare(a.name));
-      
-      if (mp4s.length > 0) {
-        const latestMp4 = mp4s[0];
-        localPath = path.join(mediaDir, `${archiveId}_timelapse.mp4`);
-        await client.downloadTo(localPath, `/timelapse/${latestMp4.name}`);
-        timelapsePath = `/media/${archiveId}_timelapse.mp4`;
-        console.log(`Downloaded timelapse: ${latestMp4.name}`);
-      }
-    } catch (err) {
-      console.log('Could not fetch timelapse (maybe disabled or missing folder):', err.message);
-    }
-
-    client.close();
-    return { timelapsePath, localPath };
-  } catch (err) {
-    if (client) client.close();
-    console.error('FTP Timelapse Error:', err.message);
-    return { timelapsePath: null, localPath: null };
-  }
-};
-
 const normalizePrintName = (str) => (str || '')
   .toLowerCase()
   .replace(/\.gcode\.3mf$|\.3mf$|\.gcode$/i, '')
   .replace(/[^a-z0-9]+/g, ' ')
   .trim();
 
-const findRemotePrintFile = async (client, gcodeFile, subtaskName) => {
+// fileName is the file the printer says it is printing, when it named one.
+const findRemotePrintFile = async (client, gcodeFile, subtaskName, fileName = null) => {
   // Build a prioritised list of explicit paths to try
   const pathsToTry = new Set();
 
@@ -115,6 +79,7 @@ const findRemotePrintFile = async (client, gcodeFile, subtaskName) => {
   // 2. Build candidates from subtask_name (matching Bambuddy naming conventions)
   const buildNameVariants = (base) => {
     const variants = [];
+    base = base.replace(/(\.gcode)?\.3mf$/i, ''); // prints started on the printer can report the full file name
     const stripped = base.replace(/[^a-zA-Z0-9._ -]/g, '').trim();
     const bases = stripped && stripped !== base ? [base, stripped] : [base];
     for (const b of bases) {
@@ -136,6 +101,10 @@ const findRemotePrintFile = async (client, gcodeFile, subtaskName) => {
 
   if (subtaskName) {
     buildNameVariants(subtaskName.trim()).forEach(p => pathsToTry.add(p));
+  }
+
+  if (fileName) {
+    buildNameVariants(fileName.trim()).forEach(p => pathsToTry.add(p));
   }
 
   // 3. Try each explicit path (existence check via size, which is cheap)
@@ -477,6 +446,5 @@ module.exports = {
   detectPlateNumber,
   slicerWeightsFromZip,
   getPredictedWeights,
-  extractThumbnailFrom3mf,
-  downloadLatestTimelapse
+  extractThumbnailFrom3mf
 };

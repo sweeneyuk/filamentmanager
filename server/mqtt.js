@@ -7,6 +7,9 @@ const { broadcastArchiveUpdated, broadcastSpoolUpdated, broadcastSpoolAdded } = 
 const fs = require('fs');
 const path = require('path');
 const { savePrintFile, loadUsage } = require('./printFile');
+const { detectPlateNumber } = require('./ftp');
+const { writeThumbnail, reuseThumbnail } = require('./thumbnails');
+const { rememberVideos, waitForTimelapse } = require('./timelapse');
 const { settleUsage } = require('./settleUsage');
 const { findTakeoverSource } = require('./takeover');
 const { usageUpTo } = require('./gcodeUsage');
@@ -384,14 +387,6 @@ const updateLiveUsage = (state) => {
   state.totalGramsDeducted = total;
 };
 
-const writeThumbnail = (buffer) => {
-  const dir = path.join(process.env.FM_DATA_DIR || path.join(__dirname, 'data'), 'media');
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const name = `${Date.now()}_thumbnail.png`;
-  fs.writeFileSync(path.join(dir, name), buffer);
-  return `/media/${name}`;
-};
-
 /**
  * Save the print file and load its usage table. Retries while the printer is still writing it.
  * Resolves when usage is loaded or attempts are exhausted.
@@ -399,7 +394,7 @@ const writeThumbnail = (buffer) => {
 const loadPrintUsage = async (printer, state, printData, archiveId) => {
   for (let attempt = 1; attempt <= 3; attempt++) {
     if (state.archiveId !== archiveId) return; // a different print has started
-    const res = await savePrintFile(printer, { gcodeFile: printData.gcode_file, subtaskName: printData.subtask_name, archiveId });
+    const res = await savePrintFile(printer, { gcodeFile: printData.gcode_file, subtaskName: printData.subtask_name, fileName: state.printFileName, archiveId });
     if (state.archiveId !== archiveId) return;
     if (res.filePath) {
       state.usageTable = res.table;
@@ -448,36 +443,30 @@ const captureArchiveMedia = async (printer, archiveId, archivedState, durationSe
     }
   } catch (camErr) {}
 
-  setTimeout(async () => {
-    try {
-      const { downloadLatestTimelapse } = require('./ftp');
-      const paths = await downloadLatestTimelapse(printer, archivedState.name, archiveId);
-      
-      if (paths.timelapsePath) {
-        db.run('UPDATE archives SET timelapse_path = ? WHERE id = ?', [paths.timelapsePath, archiveId]);
-        
-        if (!rtspSuccessPath && paths.localPath) {
-          const { extractFrameFromMp4 } = require('./camera');
-          const path = require('path');
-          const fallbackPhotoPath = path.join(__dirname, 'data', 'media', `${archiveId}_photo.jpg`);
-          const mp4Extracted = await extractFrameFromMp4(paths.localPath, fallbackPhotoPath);
-          
-          if (mp4Extracted) {
-            const relativePhotoPath = `/media/${archiveId}_photo.jpg`;
-            db.run('UPDATE archives SET photo_path = ? WHERE id = ?', [relativePhotoPath, archiveId]);
-            
-            const absoluteThumbPath = archivedState.thumbnailPath ? path.join(__dirname, 'data', archivedState.thumbnailPath.replace(/^\//, '')) : null;
-            const { analyzePrint } = require('./ai');
-            const aiResult = await analyzePrint(mp4Extracted, absoluteThumbPath, archivedState.name, durationSeconds);
-            if (aiResult) {
-              db.run('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), archiveId]);
-            }
-          }
-        }
-        broadcastArchiveUpdated(archiveId);
-      }
-    } catch (e) {}
-  }, 60000);
+  const timelapse = await waitForTimelapse(printer, archiveId).catch(() => null);
+  if (!timelapse || rtspSuccessPath) return;
+  // No camera picture: use the end of the video instead.
+  try {
+    const { extractFrameFromMp4 } = require('./camera');
+    const photoPath = `/media/${archiveId}_photo.jpg`;
+    const extracted = await extractFrameFromMp4(timelapse.localPath, path.join(__dirname, 'data', photoPath));
+    if (!extracted) return;
+    await runQuery('UPDATE archives SET photo_path = ? WHERE id = ?', [photoPath, archiveId]);
+    const absoluteThumbPath = archivedState.thumbnailPath ? path.join(__dirname, 'data', archivedState.thumbnailPath.replace(/^\//, '')) : null;
+    const { analyzePrint } = require('./ai');
+    const aiResult = await analyzePrint(extracted, absoluteThumbPath, archivedState.name, durationSeconds);
+    if (aiResult) await runQuery('UPDATE archives SET ai_analysis = ? WHERE id = ?', [JSON.stringify(aiResult), archiveId]);
+    broadcastArchiveUpdated(archiveId);
+  } catch (e) { console.log(`[MQTT ${printer.id}] Picture from timelapse failed:`, e.message); }
+};
+
+/** The name in a "project_file" report's address, which the printer sends just before a print starts. */
+const announcedFileName = (printData) => {
+  if (printData.command !== 'project_file' || typeof printData.url !== 'string') return null;
+  if (printData.result && String(printData.result).toUpperCase() !== 'SUCCESS') return null;
+  let name = printData.url.split(/[?#]/)[0].split('/').pop();
+  try { name = decodeURIComponent(name); } catch { /* a plain % in the name */ }
+  return /\.3mf$/i.test(name) && !/^project_file\./i.test(name) ? name : null;
 };
 
 const handlePrintStatus = async (printer, printData) => {
@@ -545,6 +534,11 @@ const handlePrintStatus = async (printer, printData) => {
     if (oldAmsStr !== newAmsStr) {
       syncAmsSpools(pid, amsList).catch(err => console.error('[MQTT] AMS Sync Error:', err.message));
     }
+  }
+
+  if (printData.command === 'project_file') {
+    state.announcedFile = announcedFileName(printData);
+    console.log(`[MQTT ${pid}] Printer announced a print file: ${String(printData.url).split('?')[0]}`);
   }
 
   const newStatus = printData.gcode_state;
@@ -1046,7 +1040,9 @@ const handlePrintStatus = async (printer, printData) => {
       takeoverMap: {}, runoutSpools: {}, totalGramsDeducted: 0, slotDeductedGrams: {},
       activeTrays: [], takeovers: [], spoolWarnings: [], sawRunoutStage: false,
       lastFeedingTrayId: null, interruptedArchiveId: null, archiveId: null, thumbnailPath: null, _usageReady: null,
+      printFileName: state.announcedFile || null, announcedFile: null,
     });
+    const plate = detectPlateNumber(printData.gcode_file ?? state.raw?.gcode_file, subTaskName);
     decodeMappingInto();
     if (interrupted) {
       settleArchive(interrupted.archiveId, 'FAILED', interrupted).catch(err => console.error(`[MQTT ${pid}] Settling interrupted print failed:`, err.message));
@@ -1065,13 +1061,14 @@ const handlePrintStatus = async (printer, printData) => {
       state.maxLayerReached = Math.max(state.maxLayerReached, existing.max_layer_reached ?? -1);
       console.log(`[MQTT ${pid}] Recovered in-progress archive record ID ${state.archiveId}`);
     } else {
-      const r = await runQuery(`INSERT INTO archives (printer_id, print_name, status, created_at, print_task_id) VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP, ?)`,
-        [pid, state.name, printTaskId()]);
+      const r = await runQuery(`INSERT INTO archives (printer_id, print_name, status, created_at, print_task_id, plate_number) VALUES (?, ?, 'In Progress', CURRENT_TIMESTAMP, ?, ?)`,
+        [pid, state.name, printTaskId(), plate]);
       state.archiveId = r.lastID;
       console.log(`[MQTT ${pid}] Created in-progress archive record with ID ${state.archiveId}`);
       broadcastArchiveUpdated(state.archiveId);
     }
     const archiveId = state.archiveId;
+    const printName = state.name;
     alerts.printStarted(printer, { known: Boolean(existing) });
 
     const cached = existing ? loadUsage(archiveId) : null;
@@ -1090,6 +1087,19 @@ const handlePrintStatus = async (printer, printData) => {
         console.error(`[MQTT ${pid}] Loading print usage failed:`, err.message);
       });
     }
+    // One connection at a time: once the print file is in, sort out the picture and note the videos on the card.
+    const fresh = !isMidPrintRecovery;
+    state._usageReady.then(async () => {
+      if (state.archiveId === archiveId && !state.thumbnailPath) {
+        const reused = await reuseThumbnail({ printerId: pid, name: printName, plate, archiveId });
+        if (reused) {
+          await runQuery('UPDATE archives SET thumbnail_path = ? WHERE id = ?', [reused, archiveId]);
+          if (state.archiveId === archiveId) state.thumbnailPath = reused;
+          broadcastArchiveUpdated(archiveId);
+        }
+      }
+      if (fresh) await rememberVideos(printer, archiveId);
+    }).catch(err => console.error(`[MQTT ${pid}] Preparing print media failed:`, err.message));
 
     state.startEnergy = await getPrinterEnergyUsage();
     state.currentEnergy = 0;
