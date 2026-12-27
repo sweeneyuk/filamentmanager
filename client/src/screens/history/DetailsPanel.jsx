@@ -35,6 +35,7 @@ export default function DetailsPanel({ arch, money, onClose }) {
               <a className="ui-btn ui-btn--ghost" href={video} download><Download size={18} aria-hidden="true" /><span className="ui-btn__text">Download timelapse</span></a>
             </figure>
           )}
+          {!video && arch.status !== 'In Progress' && <p className="ui-muted">No timelapse available</p>}
           {file && (
             <a className="ui-btn ui-btn--ghost" href={file} download><Download size={18} aria-hidden="true" /><span className="ui-btn__text">Download print file</span></a>
           )}

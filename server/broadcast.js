@@ -42,6 +42,7 @@ const getArchiveRecord = (archiveId) => {
     `;
     db.get(query, [archiveId], (err, r) => {
       if (err || !r) return resolve(null);
+      delete r.timelapse_before; // only the server needs it
       resolve({
         ...r,
         spools_used: r.spool_brands ? r.spool_brands.split('|').map((brand, i) => ({

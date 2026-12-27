@@ -135,6 +135,7 @@ function postAnswer(method, path, body) {
   if (path === '/api/auth/setup') return { success: true, token: 'test', user: { username: 'tester' } };
   if (path === '/api/gemini/resolve-variant') return { variantId: '456' };
   if (/^\/api\/archives\/\d+\/regenerate-image$/.test(path)) return { success: true, photo_path: '/media/1_photo.jpg' };
+  if (path === '/api/archives/find-timelapses') return { videos: 4, found: 2 };
   if (/^\/api\/archives\/\d+\/media$/.test(path)) return { success: true, path: '/media/1_upload.jpg' };
   if (path === '/api/test/ha' || path === '/api/test/bambu') return { success: true, message: 'Connected' };
   return { success: true };

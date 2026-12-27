@@ -221,6 +221,10 @@ const initDb = () => {
       db.run("ALTER TABLE archives ADD COLUMN usage_source TEXT", () => {});
       db.run("ALTER TABLE archives ADD COLUMN filament_trays TEXT", () => {});
       db.run("ALTER TABLE archives ADD COLUMN print_task_id TEXT", () => {});
+      db.run("ALTER TABLE archives ADD COLUMN plate_number INTEGER", () => {});
+      // The timelapse's name on the printer, and the videos already there when the print started
+      db.run("ALTER TABLE archives ADD COLUMN timelapse_file TEXT", () => {});
+      db.run("ALTER TABLE archives ADD COLUMN timelapse_before TEXT", () => {});
       db.run("ALTER TABLE ams_assignments ADD COLUMN printer_id INTEGER", () => {});
       db.run("ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0", () => {});
       db.run("ALTER TABLE users ADD COLUMN oidc_subject TEXT", () => {});

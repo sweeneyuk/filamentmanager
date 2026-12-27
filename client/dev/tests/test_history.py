@@ -124,6 +124,25 @@ def test_timelapse_viewer(open_app):
     expect(viewer).to_be_hidden()
 
 
+def test_find_timelapses(open_app, mock):
+    page = open_app("/archive")
+    page.get_by_role("button", name="Find timelapses").click()
+    expect(page.get_by_role("status")).to_contain_text("Found 2 timelapses")
+    body = mock.requests("POST", "/api/archives/find-timelapses")[0]["body"]
+    assert body["timeZone"]
+    mock.emit("timelapses_done", {"added": 1, "failed": 1})
+    expect(page.get_by_role("dialog", name="Some timelapses did not download")).to_contain_text("1 added, 1 failed")
+
+
+def test_says_when_there_is_no_timelapse(open_app):
+    page = open_app("/archive")
+    page.get_by_role("button", name="Open Bracket").click()
+    expect(page.get_by_role("dialog", name="Bracket")).to_contain_text("No timelapse available")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Open Benchy").click()
+    expect(page.get_by_role("dialog", name="Benchy")).not_to_contain_text("No timelapse available")
+
+
 def test_empty(open_app):
     page = open_app("/archive", scenario="empty")
     expect(page.get_by_text("No prints archived yet")).to_be_visible()

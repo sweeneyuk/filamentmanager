@@ -44,6 +44,7 @@ One Node server serves the web app, the API and live printer telemetry, so a sin
 * **Home Assistant**: pulls your electricity rate and the printer's energy use for accurate print costs.
 * **Stream Deck plugin** (see below).
 * **OIDC single sign-on** (for example Authentik), alongside a local admin account.
+* **Find timelapses** on the Print history page attaches videos you have moved from the printer's internal storage to its memory card, matching each one to its print by time.
 * A daily full copy of everything (records, photos, timelapses, print files) in a second folder, Google Drive or both, with one-button restore, plus quick database backups. See [Backups](docs/backups.md).
 
 ### Interface

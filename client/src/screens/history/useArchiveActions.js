@@ -1,6 +1,9 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import axios from 'axios';
 import { useAlert } from '../../contexts/AlertContext';
+
+// Timelapses are named with the printer's local time, which is the time here too.
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Archive actions with the requests and confirmations of the old Archive screen. */
 export default function useArchiveActions({ reload, clearSelection }) {
@@ -11,7 +14,7 @@ export default function useArchiveActions({ reload, clearSelection }) {
   const regenerate = useCallback(async (id, source) => {
     try {
       showAlert('Processing', `Extracting image from ${source}...`, false);
-      const res = await axios.post(`/api/archives/${id}/regenerate-image`, { source });
+      const res = await axios.post(`/api/archives/${id}/regenerate-image`, source === 'timelapse' ? { source, timeZone: timeZone() } : { source });
       if (res.data.success) {
         showAlert('Success', 'Image regenerated successfully!');
         reload();
@@ -20,6 +23,24 @@ export default function useArchiveActions({ reload, clearSelection }) {
       showAlert('Error', err.response?.data?.error || err.message, true);
     }
   }, [reload, showAlert]);
+
+  const [finding, setFinding] = useState(false);
+  const findTimelapses = useCallback(async () => {
+    setFinding(true);
+    try {
+      const { found, videos } = (await axios.post('/api/archives/find-timelapses', { timeZone: timeZone() })).data;
+      if (found > 0) {
+        showAlert(`Found ${found} timelapse${found === 1 ? '' : 's'}`, 'They appear on their prints as they download.');
+      } else {
+        showAlert('No new timelapses', videos > 0
+          ? 'None of the videos on the card match a print without one.'
+          : 'There are no timelapses on the card. Move them from internal storage on the printer, then try again.');
+      }
+    } catch (err) {
+      showAlert('Error', err.response?.data?.error || err.message, true);
+    }
+    setFinding(false);
+  }, [showAlert]);
 
   const upload = useCallback((id, type) => {
     target.current = { id, type };
@@ -87,5 +108,5 @@ export default function useArchiveActions({ reload, clearSelection }) {
     }, true);
   }, [clearSelection, reload, showAlert, showConfirm]);
 
-  return { fileRef, onFile, regenerate, upload, deleteMedia, remove, bulkDelete };
+  return { fileRef, onFile, regenerate, finding, findTimelapses, upload, deleteMedia, remove, bulkDelete };
 }

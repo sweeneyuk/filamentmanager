@@ -40,11 +40,11 @@ function slicerWeightsFromGcode(text) {
  * Download the print's file from the printer once, keep it, parse its usage table.
  * Returns { filePath, table, slicer, thumbnailBuffer }; all null when the printer has no matching file.
  */
-async function savePrintFile(printer, { gcodeFile, subtaskName, archiveId }) {
+async function savePrintFile(printer, { gcodeFile, subtaskName, fileName, archiveId }) {
   let client;
   try {
     client = await connectFtp(printer);
-    const remotePath = await findRemotePrintFile(client, gcodeFile, subtaskName);
+    const remotePath = await findRemotePrintFile(client, gcodeFile, subtaskName, fileName);
     if (!remotePath) { client.close(); return { ...EMPTY }; }
 
     const isGcode = remotePath.toLowerCase().endsWith('.gcode');
