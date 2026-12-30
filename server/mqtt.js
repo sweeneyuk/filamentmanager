@@ -2,7 +2,7 @@ const mqtt = require('mqtt');
 const { db, allQuery, getQuery, runQuery } = require('./database');
 const { getPrinterEnergyUsage, getEnergyRate } = require('./ha');
 const { getBambuVariantId } = require('./bambuCatalog');
-const { createAmsSync } = require('./amsSync');
+const { createAmsSync, ROLL_ID_WAIT_MS } = require('./amsSync');
 const { broadcastArchiveUpdated, broadcastSpoolUpdated, broadcastSpoolAdded } = require('./broadcast');
 const fs = require('fs');
 const path = require('path');
@@ -1201,8 +1201,20 @@ const amsSync = createAmsSync({
   onSpoolUpdated: (id) => broadcastSpoolUpdated(id)
 });
 
+// Reports are only applied when they change, so a roll that is waiting gets another look by itself.
+const amsRechecks = {};
+function recheckAms(pid) {
+  if (amsRechecks[pid] || !amsSync.isWaiting(pid)) return;
+  amsRechecks[pid] = setTimeout(() => {
+    delete amsRechecks[pid];
+    if (amsDataMap[pid]) syncAmsSpools(pid, amsDataMap[pid]).catch(err => console.error('[MQTT] AMS Sync Error:', err.message));
+  }, ROLL_ID_WAIT_MS + 1000);
+  amsRechecks[pid].unref();
+}
+
 async function syncAmsSpools(pid, amsDataArray) {
   const didChangeAssignments = await amsSync.sync(pid, amsDataArray);
+  recheckAms(pid);
 
   // Broadcast updated assignments if they changed
   if (didChangeAssignments && ioInstance) {

@@ -278,3 +278,45 @@ test('a roll that is never measured is still added, as full, after a wait', asyn
   await t.ams.sync(1, unit({ ...A.left, remain: -1 }));
   assert.strictEqual(t.db.prepare('SELECT used_weight FROM spools').get().used_weight, 0);
 });
+
+// The record and tray from 30 Dec: 383 g left in the app, 47% read by the AMS.
+const SEEN = { tag_uid: 'A-RIGHT', tray_uuid: 'A-UUID', tray_type: 'PETG', tray_color: '000000FF', tray_sub_brands: 'PETG Basic', tray_weight: '1000' };
+
+for (const first of [47, -1, 0, 100]) {
+  test(`the 30 Dec roll keeps its record when remaining % is first sent as ${first}`, async () => {
+    const t = setup();
+    const old = t.addSpool({ rfid: 'A-LEFT', subtype: 'Basic', used_weight: 617.183 });
+    await t.ams.sync(1, unit({ ...SEEN, remain: first }));
+    assert.strictEqual(t.ams.isWaiting(1), first !== 47);
+    t.clock.now += 20_000;
+    await t.ams.sync(1, unit({ ...SEEN, remain: 47 }));
+    assert.deepStrictEqual(t.spoolIds(), [old]);
+    assert.strictEqual(t.slots()['0-0'], old);
+    assert.strictEqual(t.ams.isWaiting(1), false);
+  });
+}
+
+test('a tag that is taken out while waiting is forgotten', async () => {
+  const t = setup();
+  for (const removed of [unit(null), unit()]) {
+    await t.ams.sync(1, unit({ ...SEEN, remain: -1 }));
+    assert.strictEqual(t.ams.isWaiting(1), true);
+    await t.ams.sync(1, removed);
+    assert.strictEqual(t.ams.isWaiting(1), false);
+  }
+  assert.strictEqual(t.ams.isWaiting(2), false);
+});
+
+test('an archived roll of the same filament is never taken', async () => {
+  for (const withOriginal of [true, false]) {
+    const t = setup();
+    // Same filament and close to the reading, so only being archived rules it out.
+    const archived = t.addSpool({ rfid: 'C-LEFT', subtype: 'Basic', used_weight: 530 });
+    t.db.prepare('UPDATE spools SET archived = 1 WHERE id = ?').run(archived);
+    const original = withOriginal ? t.addSpool({ rfid: 'A-LEFT', subtype: 'Basic', used_weight: 617.183 }) : null;
+    await t.ams.sync(1, unit({ ...SEEN, remain: 47 }));
+    assert.notStrictEqual(t.slots()['0-0'], archived);
+    if (withOriginal) assert.strictEqual(t.slots()['0-0'], original);
+    assert.strictEqual(t.db.prepare('SELECT rfid FROM spools WHERE id = ?').get(archived).rfid, 'C-LEFT');
+  }
+});
