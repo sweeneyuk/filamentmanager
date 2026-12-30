@@ -13,7 +13,7 @@ const NEVER_TAGGED = `s.tray_uuid IS NULL AND IFNULL(s.rfid, '') = ''
 
 // How long to wait for a roll's tray_uuid and remaining % before adding a tag we don't know. The tag can
 // be reported first, and it may just be the other side of a roll that already has a record.
-const ROLL_ID_WAIT_MS = 60 * 1000;
+const ROLL_ID_WAIT_MS = Number(process.env.FM_AMS_WAIT_MS) || 60 * 1000;
 
 // How far apart the printer's remaining % and a record's may be for them to be the same roll.
 const SAME_WEIGHT_PERCENT = 10;
@@ -99,15 +99,16 @@ function createAmsSync({
   }
 
   // True while an unknown tag in this slot should be left alone, as more about the roll may be on the way.
-  function stillWaiting(slot, tagUid) {
+  function stillWaiting(slot, tagUid, remain) {
     const seen = waiting.get(slot);
     if (seen?.tagUid === tagUid) return now() - seen.since < ROLL_ID_WAIT_MS;
     waiting.set(slot, { tagUid, since: now() });
-    log.log(`[AMS] ${slot}: unknown tag ${tagUid} with no tray_uuid or remaining % yet, waiting`);
+    log.log(`[AMS] ${slot}: unknown tag ${tagUid} (remain ${remain ?? 'none'}%), waiting for a settled reading`);
     return true;
   }
 
   async function findRecord(printerId, trayId, tray, tagUid, trayUuid) {
+    const slot = `${printerId}/${trayId}`;
     if (trayUuid) {
       const row = await getQuery('SELECT id FROM spools WHERE tray_uuid = ?', [trayUuid]);
       if (row) return { id: row.id, how: 'tray_uuid' };
@@ -124,7 +125,7 @@ function createAmsSync({
       if (row && (!trayUuid || !row.tray_uuid || row.tray_uuid === trayUuid)) return { id: row.id, how: 'tag_uid' };
     }
 
-    if (!trayUuid && stillWaiting(`${printerId}/${trayId}`, tagUid)) return { wait: true };
+    if (!trayUuid && stillWaiting(slot, tagUid, tray.remain)) return { wait: true };
 
     // A record added by hand and chosen for this slot before the tag was read.
     const assigned = await getQuery(`
@@ -135,7 +136,7 @@ function createAmsSync({
     `, [printerId, trayId, tray.tray_type]);
     if (assigned) return { id: assigned.id, how: 'record already in this slot' };
 
-    if (isUnmeasured(tray) && stillWaiting(`${printerId}/${trayId}`, tagUid)) return { wait: true };
+    if (isUnmeasured(tray) && stillWaiting(slot, tagUid, tray.remain)) return { wait: true };
 
     // Records of the same filament that aren't loaded and aren't tied to a roll by tray_uuid.
     const loose = await allQuery(`
@@ -162,11 +163,13 @@ function createAmsSync({
     // record even if the weights disagree, as what the app has for older rolls is often off.
     if (trayUuid) {
       const partUsed = remain !== null && remain < PART_USED_PERCENT;
-      const [older] = loose
-        .filter((s) => !s.untagged && s.tags < 2 && line.startsWith(lineOf(s.subtype))
-          && (partUsed || weightGap(s, remain) <= SAME_WEIGHT_PERCENT))
+      const candidates = loose.filter((s) => !s.untagged && s.tags < 2 && line.startsWith(lineOf(s.subtype)));
+      const [older] = candidates
+        .filter((s) => partUsed || weightGap(s, remain) <= SAME_WEIGHT_PERCENT)
         .sort((x, y) => byLine(x, y) || byWeight(x, y));
       if (older) return { id: older.id, how: 'older record of the same filament' };
+      // The first reading of a roll can be off, so give it time to settle before calling this a new one.
+      if (candidates.length && remain !== null && stillWaiting(slot, tagUid, tray.remain)) return { wait: true };
     }
 
     // Added by hand and never loaded. If several fit, they are the same filament, so take the closest.
@@ -203,6 +206,8 @@ function createAmsSync({
   }
 
   async function syncTray(printerId, trayId, tray) {
+    const slot = `${printerId}/${trayId}`;
+    if (!tray.tray_type || !valid(tray.tag_uid)) waiting.delete(slot);
     if (!tray.tray_type) {
       // Keep assignments during a print, so a runout or a brief empty report doesn't lose the spool.
       if (isPrinting(printerId)) return false;
@@ -220,7 +225,7 @@ function createAmsSync({
 
     let match = await findRecord(printerId, trayId, tray, tagUid, trayUuid);
     if (match?.wait) return false;
-    waiting.delete(`${printerId}/${trayId}`);
+    waiting.delete(slot);
     const isNew = !match;
     if (isNew) match = { id: await createRecord(tray), how: 'new record' };
 
@@ -238,6 +243,11 @@ function createAmsSync({
   /** Applies a printer's AMS report. Resolves to true if any slot assignment changed. */
   const sync = (printerId, units) => inTurn(async () => {
     let changed = false;
+    const reported = new Set((Array.isArray(units) ? units : [])
+      .flatMap((u) => (Array.isArray(u.tray) ? u.tray : []).map((t) => `${printerId}/${u.id}-${t.id}`)));
+    for (const slot of waiting.keys()) {
+      if (slot.startsWith(`${printerId}/`) && !reported.has(slot)) waiting.delete(slot);
+    }
     for (const unit of Array.isArray(units) ? units : []) {
       for (const tray of Array.isArray(unit.tray) ? unit.tray : []) {
         if (tray.id === undefined) continue;
@@ -259,7 +269,10 @@ function createAmsSync({
     if (tagUid) await claim(spoolId, tagUid, valid(tray.tray_uuid));
   });
 
-  return { sync, assign };
+  /** True while a printer has a roll that isn't settled, so its report should be applied again later. */
+  const isWaiting = (printerId) => [...waiting.keys()].some((slot) => slot.startsWith(`${printerId}/`));
+
+  return { sync, assign, isWaiting };
 }
 
-module.exports = { createAmsSync };
+module.exports = { createAmsSync, ROLL_ID_WAIT_MS };
