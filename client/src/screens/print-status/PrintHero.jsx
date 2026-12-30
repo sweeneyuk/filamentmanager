@@ -20,7 +20,7 @@ export default function PrintHero({ state, printerId, assignments, spools, setti
   const predicted = predictedTotal(state);
   const used = num(state.totalGramsDeducted);
   const takeover = latestTakeover(state);
-  const runout = typeof state.stage === 'string' && state.stage.includes('Runout');
+  const runout = typeof state.stage === 'string' && /runout/i.test(state.stage);
   const showStage = state.stage && !['Printing', 'Idle'].includes(state.stage);
   const started = state.startTime ? new Date(state.startTime) : null;
   const line = materialLine({ state, printerId, assignments, spools, settings });

@@ -1,8 +1,7 @@
 // Watches running prints for things worth telling the owner about, and words the alerts.
 const { checkSpools } = require('./spoolCheck');
 
-const RUNOUT_STAGE = 'Paused (Filament Runout)';
-const USER_PAUSE_STAGE = 'Paused (User)';
+const { RUNOUT_STAGE, USER_PAUSE_STAGE } = require('./printStages');
 const EXTERNAL = ['128', '254', '255']; // single-slot holders, named as on Print status
 
 const settingMs = (name, fallback) => {
@@ -144,4 +143,4 @@ function createPrintAlerts({ allQuery, getQuery, sendAlert, unitsOf, printerCoun
   return { printStarted, watchSpools, ranOut, refilled, paused, ended };
 }
 
-module.exports = { createPrintAlerts, RUNOUT_STAGE };
+module.exports = { createPrintAlerts };

@@ -14,7 +14,8 @@ const { settleUsage } = require('./settleUsage');
 const { findTakeoverSource } = require('./takeover');
 const { usageUpTo } = require('./gcodeUsage');
 const { mergePurifier, unknownApsKeys } = require('./purifier');
-const { createPrintAlerts, RUNOUT_STAGE } = require('./printAlerts');
+const { createPrintAlerts } = require('./printAlerts');
+const { RUNOUT_STAGE, stageName } = require('./printStages');
 const { sendAlert } = require('./push');
 const loggedApsKeys = new Set();
 
@@ -123,15 +124,6 @@ const decodeTemperature = (val, explicitTarget = 0) => {
 
   // Fallback mask to lower 16 bits
   return { temp: val & 0xFFFF, target: explicitTarget || ((val >> 16) & 0xFFFF) || 0 };
-};
-
-const PRINT_STAGES = {
-  "-1": "Idle", "0": "Printing", "1": "Auto Bed Leveling", "2": "Heating Bed", "3": "Sweeping XY Mech Mode",
-  "4": "Changing Filament", "5": "M400 Pause", "6": "Paused (Filament Runout)", "7": "Heating Hotend",
-  "8": "Calibrating Extrusion", "9": "Scanning Bed Surface", "10": "Inspecting First Layer", "11": "Identifying Build Plate",
-  "12": "Calibrating Micro Lidar", "13": "Homing Toolhead", "14": "Cleaning Nozzle Tip", "15": "Checking Extruder Temp",
-  "16": "Paused (User)", "17": "Pause (Front Cover Falling)", "18": "Calibrating Micro Lidar", "19": "Calibrating Extrusion Flow",
-  "20": "Paused (Nozzle Temp Malfunction)", "21": "Paused (Bed Temp Malfunction)"
 };
 
 const disconnectPrinter = (id) => {
@@ -614,7 +606,7 @@ const handlePrintStatus = async (printer, printData) => {
   if (printData.total_layer_num !== undefined) state.totalLayerNum = printData.total_layer_num;
   const previousStage = state.stage;
   if (printData.stg_cur !== undefined) {
-    state.stage = PRINT_STAGES[printData.stg_cur.toString()] || `Stage ${printData.stg_cur}`;
+    state.stage = stageName(printData.stg_cur);
   }
   
   // Chamber Temperature & Target (handles CTC module active heating mode & packed 32-bit values)
