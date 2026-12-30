@@ -208,6 +208,8 @@ test('a new roll does not take an older record with a different weight, or an un
     const t = setup();
     const old = t.addSpool({ rfid: 'A-LEFT', used_weight: 400 });
     await t.ams.sync(1, unit({ ...B.left, remain }));
+    t.clock.now += 61_000;
+    await t.ams.sync(1, unit({ ...B.left, remain }));
     assert.strictEqual(t.spoolIds().length, 2);
     assert.notStrictEqual(t.slots()['0-0'], old);
   }
@@ -226,4 +228,53 @@ test('a new roll does not take an older record of a different line', async () =>
   const matte = t.addSpool({ rfid: 'A-LEFT', subtype: 'Matte' });
   await t.ams.sync(1, unit({ ...B.left, tray_sub_brands: 'PETG Basic', remain: 100 }));
   assert.notStrictEqual(t.slots()['0-0'], matte);
+});
+
+// 30 Dec: a black PETG Basic roll at 47% was given a fresh 1000 g record.
+const PART_USED = { ...A.right, tray_sub_brands: 'PETG Basic', remain: 47 };
+
+test('a part-used roll is matched to its older record even if the app has the weight wrong', async () => {
+  for (const used_weight of [150, 1000]) {
+    const t = setup();
+    const old = t.addSpool({ rfid: 'A-LEFT', used_weight });
+    await t.ams.sync(1, unit(PART_USED));
+    assert.deepStrictEqual(t.spoolIds(), [old]);
+  }
+});
+
+test('a part-used roll takes its older record, not a sealed spare added by hand', async () => {
+  const t = setup();
+  const spare = t.addSpool();
+  const old = t.addSpool({ rfid: 'A-LEFT', used_weight: 150 });
+  await t.ams.sync(1, unit(PART_USED));
+  assert.strictEqual(t.slots()['0-0'], old);
+  assert.deepStrictEqual(t.spoolIds(), [spare, old]);
+});
+
+test('a roll whose remaining % is not measured yet waits, then keeps its older record', async () => {
+  for (const unmeasured of [-1, 0]) {
+    const t = setup();
+    const old = t.addSpool({ rfid: 'A-LEFT', used_weight: 520 });
+    await t.ams.sync(1, unit({ ...PART_USED, remain: unmeasured }));
+    assert.deepStrictEqual(t.slots(), {});
+    await t.ams.sync(1, unit(PART_USED));
+    assert.deepStrictEqual(t.spoolIds(), [old]);
+    assert.strictEqual(t.slots()['0-0'], old);
+  }
+});
+
+test('a new record starts at the weight the AMS reads', async () => {
+  const t = setup();
+  await t.ams.sync(1, unit({ ...PART_USED, tray_weight: '1000' }));
+  const { total_weight, used_weight } = t.db.prepare('SELECT total_weight, used_weight FROM spools').get();
+  assert.strictEqual(total_weight - used_weight, 470);
+});
+
+test('a roll that is never measured is still added, as full, after a wait', async () => {
+  const t = setup();
+  await t.ams.sync(1, unit({ ...A.left, remain: -1 }));
+  assert.deepStrictEqual(t.spoolIds(), []);
+  t.clock.now += 61_000;
+  await t.ams.sync(1, unit({ ...A.left, remain: -1 }));
+  assert.strictEqual(t.db.prepare('SELECT used_weight FROM spools').get().used_weight, 0);
 });

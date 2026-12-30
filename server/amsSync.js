@@ -11,15 +11,19 @@ const hexOf = (tray) => (tray.tray_color ? `#${tray.tray_color.substring(0, 6)}`
 const NEVER_TAGGED = `s.tray_uuid IS NULL AND IFNULL(s.rfid, '') = ''
   AND NOT EXISTS (SELECT 1 FROM spool_rfids r WHERE r.spool_id = s.id)`;
 
-// How long to wait for a roll's tray_uuid before adding a tag we don't know. The tag can be reported
-// first, and it may just be the other side of a roll that already has a record.
+// How long to wait for a roll's tray_uuid and remaining % before adding a tag we don't know. The tag can
+// be reported first, and it may just be the other side of a roll that already has a record.
 const ROLL_ID_WAIT_MS = 60 * 1000;
 
 // How far apart the printer's remaining % and a record's may be for them to be the same roll.
 const SAME_WEIGHT_PERCENT = 10;
 
+// Below this a roll has clearly been used, so it was most likely loaded before and has a record.
+const PART_USED_PERCENT = 90;
+
 // Remaining % as read by the AMS, or null if it doesn't know (-1; 0 is also sent before it is measured).
 const remainOf = (tray) => (Number(tray.remain) > 0 ? Number(tray.remain) : null);
+const isUnmeasured = (tray) => tray.remain !== undefined && remainOf(tray) === null;
 const weightGap = (record, remain) => {
   if (remain === null || !(record.total_weight > 0)) return Infinity;
   return Math.abs(remain - 100 * (1 - (record.used_weight || 0) / record.total_weight));
@@ -94,12 +98,12 @@ function createAmsSync({
     return true;
   }
 
-  // True while an unknown tag in this slot should be left alone, in case its tray_uuid is on the way.
+  // True while an unknown tag in this slot should be left alone, as more about the roll may be on the way.
   function stillWaiting(slot, tagUid) {
     const seen = waiting.get(slot);
     if (seen?.tagUid === tagUid) return now() - seen.since < ROLL_ID_WAIT_MS;
     waiting.set(slot, { tagUid, since: now() });
-    log.log(`[AMS] ${slot}: unknown tag ${tagUid} with no tray_uuid yet, waiting for it`);
+    log.log(`[AMS] ${slot}: unknown tag ${tagUid} with no tray_uuid or remaining % yet, waiting`);
     return true;
   }
 
@@ -131,6 +135,8 @@ function createAmsSync({
     `, [printerId, trayId, tray.tray_type]);
     if (assigned) return { id: assigned.id, how: 'record already in this slot' };
 
+    if (isUnmeasured(tray) && stillWaiting(`${printerId}/${trayId}`, tagUid)) return { wait: true };
+
     // Records of the same filament that aren't loaded and aren't tied to a roll by tray_uuid.
     const loose = await allQuery(`
       SELECT s.id, s.subtype, s.total_weight, s.used_weight, (${NEVER_TAGGED}) AS untagged,
@@ -152,12 +158,15 @@ function createAmsSync({
     const byLine = (x, y) => (lineOf(y.subtype) === line) - (lineOf(x.subtype) === line);
 
     // Saved before rolls were tracked by tray_uuid, with one side's tag. This may be its other side,
-    // or a new roll of the same filament: only the weight can tell.
+    // or a new roll of the same filament: only the weight can tell. A part-used roll takes the closest
+    // record even if the weights disagree, as what the app has for older rolls is often off.
     if (trayUuid) {
+      const partUsed = remain !== null && remain < PART_USED_PERCENT;
       const [older] = loose
-        .filter((s) => !s.untagged && s.tags < 2 && line.startsWith(lineOf(s.subtype)) && weightGap(s, remain) <= SAME_WEIGHT_PERCENT)
+        .filter((s) => !s.untagged && s.tags < 2 && line.startsWith(lineOf(s.subtype))
+          && (partUsed || weightGap(s, remain) <= SAME_WEIGHT_PERCENT))
         .sort((x, y) => byLine(x, y) || byWeight(x, y));
-      if (older) return { id: older.id, how: 'older record of the same filament and weight' };
+      if (older) return { id: older.id, how: 'older record of the same filament' };
     }
 
     // Added by hand and never loaded. If several fit, they are the same filament, so take the closest.
@@ -184,10 +193,12 @@ function createAmsSync({
     else if (subBrand.toLowerCase().includes('support')) subtype = subBrand;
 
     const color = hexOf(tray);
+    const total = Number(tray.tray_weight) || 1000;
+    const used = Math.round(total * (1 - (remainOf(tray) ?? 100) / 100));
     const result = await runQuery(`
       INSERT INTO spools (brand_id, material_id, subtype, color, total_weight, empty_weight, used_weight, shopify_variant_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `, [brandId, materialId, subtype, color, 1000, 250, 0, getVariantId(tray.tray_type, subtype, color)]);
+    `, [brandId, materialId, subtype, color, total, 250, used, getVariantId(tray.tray_type, subtype, color)]);
     return result.lastID;
   }
 
@@ -219,7 +230,7 @@ function createAmsSync({
     if (isNew) onSpoolAdded(match.id);
     else if (linked) onSpoolUpdated(match.id);
     if (linked || moved) {
-      log.log(`[AMS] Printer ${printerId} tray ${trayId}: spool ${match.id} by ${match.how} (tag_uid ${tagUid}, tray_uuid ${trayUuid || 'none'})`);
+      log.log(`[AMS] Printer ${printerId} tray ${trayId}: spool ${match.id} by ${match.how} (tag_uid ${tagUid}, tray_uuid ${trayUuid || 'none'}, remain ${tray.remain ?? 'none'}%)`);
     }
     return moved;
   }
