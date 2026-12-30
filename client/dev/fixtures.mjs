@@ -141,7 +141,7 @@ export function buildScenario(name = 'default') {
     case 'default': break;
     case 'runout':
       Object.assign(data.states[1], {
-        status: 'PAUSE', stage: 'Paused (Filament Runout)',
+        status: 'PAUSE', stage: 'Paused (filament runout)',
         takeovers: [{ fromTray: '0-0', toTray: '0-3', progress: 40, timestamp: '2026-11-26T11:00:00.000Z' }],
       });
       break;
