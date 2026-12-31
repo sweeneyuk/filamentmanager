@@ -11,7 +11,7 @@ self.addEventListener('push', (event) => {
     tag: message.tag,
     renotify: Boolean(message.tag),
     image: message.image,
-    icon: '/pwa-192x192.png',
+    icon: '/orbit-192.png',
     data: { url: message.url || '/' },
   }));
 });

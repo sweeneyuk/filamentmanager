@@ -10,7 +10,7 @@ export default defineConfig({
       // Only the manifest is used. Any caching worker left from an older version removes itself.
       injectRegister: null,
       selfDestroying: true,
-      includeAssets: ['pwa-192x192.png', 'pwa-512x512.png'],
+      includeAssets: ['orbit-192.png', 'orbit-512.png', 'orbit-maskable-512.png', 'orbit-apple-180.png'],
       manifest: {
         id: '/',
         start_url: '/',
@@ -24,16 +24,22 @@ export default defineConfig({
         orientation: 'portrait-primary',
         icons: [
           {
-            src: '/pwa-192x192.png',
+            src: '/orbit-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any'
           },
           {
-            src: '/pwa-512x512.png',
+            src: '/orbit-512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable'
+            purpose: 'any'
+          },
+          {
+            src: '/orbit-maskable-512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
           }
         ]
       },
