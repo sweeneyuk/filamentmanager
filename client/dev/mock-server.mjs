@@ -38,7 +38,7 @@ const PNG = Buffer.from(
 );
 
 // A picture to stand in for the printer's camera.
-const CAMERA_FRAME = readFileSync(new URL('../public/pwa-512x512.png', import.meta.url));
+const CAMERA_FRAME = readFileSync(new URL('../public/orbit-512.png', import.meta.url));
 
 const send = (res, status, body, type = 'application/json') => {
   res.writeHead(status, { 'Content-Type': type });
